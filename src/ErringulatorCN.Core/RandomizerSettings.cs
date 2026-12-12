@@ -96,6 +96,9 @@ namespace ErringulatorCN.Core
         /// </summary>
         public bool RandomizeTalks { get; set; }
 
+        /// <summary>可选的当前游戏语言字幕包。留空时在输入目录查找简体中文包。</summary>
+        public string TalkMessageBundle { get; set; }
+
         /// <summary>对话随机启用时，沿用 1.6 版的整套对白错位与种子序列。</summary>
         public bool UseLegacyTalkShuffle { get; set; }
 

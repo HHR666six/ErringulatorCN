@@ -6,7 +6,7 @@
 
   VerifyCurrent
       用 Steam 安装文件复测随机化选项、兼容性和关键道具保护。
-      用法：VerifyCurrent <包含 regulation.bin 的 Game 目录> <paramdefs 目录>
+      用法：VerifyCurrent <包含 regulation.bin 的 Game 目录> <paramdefs 目录> [本机字幕包文件]
 
   InspectRegulation
       考察某个 regulation.bin 与 Summon Randomizer 算法所需字段/ID 的兼容性。

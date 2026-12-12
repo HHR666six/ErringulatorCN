@@ -4,7 +4,7 @@
 简体中文界面。它以「以撒的结合 · 错误道具」式错位为核心，并完整移植了
 Elden Ring Summon Randomizer v1.0.8 的召唤物随机化。
 
-> 当前版本 **1.8.0**，已用 Steam 校准 **1.17.3（11730034）** 完成参数读写与随机化回归。
+> 当前版本 **1.8.1**，修复与 Elden Ring Randomizer 联用时的对白随机。参数兼容性已用 Steam 校准 **1.17.3（11730034）** 验证。
 
 ## 下载（开箱即用）
 
@@ -28,7 +28,7 @@ Elden Ring Summon Randomizer v1.0.8 的召唤物随机化。
   （等价于 Unlocked Ashes of War，实测 canMountWep 全部置 1）
 * **道具**：交换使用效果。宽松池包含追忆，两种模式都保护关键道具
 * **护符 / 武器**：交换单效果护符的效果及武器附加效果组，保留复合护符的组合
-* **NPC 对话**：按口型起始设置与女性语音可用性分池，成组交换台词和语音。保留旧版模式以复现 1.6 版的对话随机
+* **NPC 对话**：校验字幕，按对白组、语音 ID 段和字数分池，成套交换台词与语音，保留原有动作与时间字段。旧版模式用于复现 1.6 版行为，可能出现异常字幕或过快跳过
 * **武器动作模组**：成组交换近战武器的动作与行为变体
 * **攻击元素错位**（装备效果的子项）：交换攻击判定层的魔力、火焰、雷电和圣属性伤害槽及对应补正
 * **敌人韧性随机**：按 Boss 和非 Boss 分池交换韧性、架势耐久及各自的恢复参数
@@ -66,6 +66,8 @@ Elden Ring Summon Randomizer v1.0.8 的召唤物随机化。
 与其它随机化 mod 的配合顺序（如 Elden Ring Randomizer，Nexus 428）
 见使用说明第七节。
 
+常规对白随机会查找输入目录 `msg\zhocn` 下的菜单字幕包。未解包的 Steam 安装可以通过界面的「字幕包」或命令行的 `--talk-messages` 指定当前游戏语言的本机字幕包。缺少可读的字幕包时，工具会跳过常规对白随机并在日志中说明。
+
 ## 构建
 
 在 Windows 上安装 **.NET 8 SDK**，从仓库根目录运行。
@@ -98,10 +100,10 @@ src/
 
 ## 稳定性与验证
 
-用本机 Steam 安装文件复跑 1.8.0 参数回归。在仓库根目录执行以下命令，将 `Game` 路径替换为本机游戏目录。
+用本机 Steam 安装文件复跑参数回归。在仓库根目录执行以下命令，将 `Game` 和字幕包路径替换为本机文件。第三个参数可省略，工具会用模拟字幕覆盖对白规则。
 
 ```bat
-dotnet run --project src/tools/VerifyCurrent -c Release -- "D:\SteamLibrary\steamapps\common\ELDEN RING\Game" src/ErringulatorCN.App/paramdefs
+dotnet run --project src/tools/VerifyCurrent -c Release -- "D:\SteamLibrary\steamapps\common\ELDEN RING\Game" src/ErringulatorCN.App/paramdefs "D:\randomizer\msg\zhocn\menu_dlc02.msgbnd.dcx"
 ```
 
 覆盖随机化选项、固定种子、关键道具保护、Boss 分池和多召上限等。逐项结果见 [源码说明](src/README-源码说明.txt)。实际战斗中的专属战技、武器动作和召唤 AI 需要进游戏抽测。

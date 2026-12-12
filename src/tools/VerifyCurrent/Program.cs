@@ -1,14 +1,15 @@
 using ErringulatorCN.Core;
 using SoulsFormats;
 
-if (args.Length != 2)
+if (args.Length is < 2 or > 3)
 {
-    Console.Error.WriteLine("Usage: VerifyCurrent <game directory> <paramdefs directory>");
+    Console.Error.WriteLine("Usage: VerifyCurrent <game directory> <paramdefs directory> [talk message bundle]");
     return 1;
 }
 
 string input = Path.GetFullPath(args[0]);
 string defs = Path.GetFullPath(args[1]);
+string talkBundle = args.Length == 3 ? Path.GetFullPath(args[2]) : null;
 string root = Path.Combine(Path.GetTempPath(), "ErringulatorCN-review-" + Guid.NewGuid().ToString("N"));
 var layouts = Directory.EnumerateFiles(defs, "*.xml").Select(path => PARAMDEF.XmlDeserialize(path)).ToList();
 var source = Read(Path.Combine(input, "regulation.bin"));
@@ -37,7 +38,9 @@ void All(RandomizerSettings s)
 {
     s.RandomizeMagic = s.RandomizeAshOfWar = s.RandomizeGoods = s.RandomizeEquipment = true;
     s.RandomizeSummons = s.UnlockAshOfWarForAllWeapons = s.RandomizeAttackElements = true;
-    s.RandomizeTalks = s.RandomizeWeaponMoveset = s.RandomizeWeaponAshLink = true;
+    s.RandomizeWeaponMoveset = s.RandomizeWeaponAshLink = true;
+    s.RandomizeTalks = talkBundle != null;
+    s.TalkMessageBundle = talkBundle;
     s.RandomizeEnemyResist = s.RandomizeEnemyToughness = true;
     s.Summons.FpMultiplier = 2;
 }
@@ -47,9 +50,9 @@ Require(full.Report.Safety?.Passed == true, "all: protected items unchanged");
 Require(full.Report.Params.All(p => p.AffectedRows > 0 && p.AffectedRows <= p.TotalRows),
     "all: every reported phase changed eligible data");
 var allTables = new[] { "Magic", "SwordArtsParam", "EquipParamGoods", "EquipParamWeapon",
-    "TalkParam", "BuddyParam", "NpcParam", "NpcThinkParam", "SpEffectParam", "EquipParamGem",
+    "BuddyParam", "NpcParam", "NpcThinkParam", "SpEffectParam", "EquipParamGem",
     "AtkParam_Pc", "AtkParam_Npc" };
-AssertChanges(full.Data, allTables);
+AssertChanges(full.Data, talkBundle != null ? allTables.Append("TalkParam") : allTables);
 var repeat = Run("repeat", All);
 Require(full.Data.Files.Zip(repeat.Data.Files).All(x => x.First.Name == x.Second.Name &&
     x.First.Bytes.AsSpan().SequenceEqual(x.Second.Bytes)), "same seed/settings/input yields identical parameter data");
@@ -141,11 +144,9 @@ var altArts = Load(alt.Data, "SwordArtsParam");
 Require(srcArts.Values.All(r => SameField(r, altArts[r.ID], "useMagicPoint_L2")), "cost off: skill FP unchanged");
 
 var srcTalk = Load(source, "TalkParam");
-var fullTalk = Load(full.Data, "TalkParam");
 var altTalk = Load(alt.Data, "TalkParam");
-Require(srcTalk.Values.All(r => SameField(r, fullTalk[r.ID], "talkAnimationId")) &&
-    srcTalk.Values.Any(r => !SameField(r, fullTalk[r.ID], "voiceId")), "standard dialogue keeps animation");
 Require(srcTalk.Values.Any(r => !SameField(r, altTalk[r.ID], "talkAnimationId")), "legacy dialogue moves animation");
+VerifyTalkFixture();
 
 var srcBuddy = Load(source, "BuddyParam");
 var altBuddy = Load(alt.Data, "BuddyParam");
@@ -264,6 +265,75 @@ catch (InvalidDataException ex)
 AssertChanges(Read(noop.Report.OutputPath), Array.Empty<string>());
 Console.WriteLine($"PASS. Outputs: {root}");
 return 0;
+
+void VerifyTalkFixture()
+{
+    string fixtureDir = Path.Combine(root, "talk-input");
+    string messageDir = Path.Combine(fixtureDir, "msg", "zhocn");
+    Directory.CreateDirectory(messageDir);
+    var fixture = Read(Path.Combine(input, "regulation.bin"));
+    BinderFile talkFile = fixture.Files.Single(f => Name(f) == "TalkParam");
+    PARAM talk = PARAM.Read(talkFile.Bytes);
+    Require(talk.ApplyParamdefCarefully(layouts), "talk fixture layout");
+    talk.Rows.Clear();
+
+    void AddLine(int id, int voice)
+    {
+        var row = new PARAM.Row(id, null, talk.AppliedParamdef);
+        row["returnPos"].Value = 0;
+        row["msgId"].Value = row["voiceId"].Value = voice;
+        row["msgId_female"].Value = row["voiceId_female"].Value = voice + 1;
+        talk.Rows.Add(row);
+    }
+
+    AddLine(3000, 30000);
+    AddLine(3001, 30010);
+    AddLine(3002, 30020); // blank DLC override
+    AddLine(3003, 30030); // invalid female alternate
+    AddLine(3004, 30040); // very short text
+    AddLine(3005, 31000); // different voice group
+    AddLine(3006, 30060); // missing primary text
+    AddLine(3100, 30070); // different row group
+    talkFile.Bytes = talk.Write();
+    SFUtil.EncryptERRegulation(Path.Combine(fixtureDir, "regulation.bin"), fixture);
+
+    var messages = new BND4();
+    void AddMessages(int id, string name, params (int Id, string Text)[] entries)
+    {
+        var fmg = new FMG();
+        fmg.Entries.AddRange(entries.Select(entry => new FMG.Entry(entry.Id, entry.Text)));
+        messages.Files.Add(new BinderFile(Binder.FileFlags.Flag1, id, name + ".fmg", fmg.Write()));
+    }
+
+    AddMessages(360, "TalkMsg_dlc01", (30020, " "));
+    AddMessages(1, "TalkMsg", (30000, "Hello"), (30010, "There"), (30020, "There"),
+        (30030, "There"), (30040, "No"), (30041, "No"), (31000, "There"), (31001, "There"),
+        (30061, "There"), (30070, "There"), (30071, "There"), (30031, "Valid"), (30011, "There"));
+    AddMessages(4, "TalkMsg_FemalePC_Alt", (30001, "Hello"), (30021, "There"), (30031, "\uFFFD"));
+
+    void Configure(RandomizerSettings settings)
+    {
+        settings.RandomizeTalks = true;
+        settings.InputDir = fixtureDir;
+        settings.Mode = ErringMode.Shift;
+    }
+
+    var missing = Run("talk-missing", Configure);
+    Require(missing.Report.Warnings.Count > 0 && missing.Data.Files.Single(f => Name(f) == "TalkParam")
+        .Bytes.AsSpan().SequenceEqual(talkFile.Bytes), "talk without subtitles preserves all dialogue");
+
+    messages.Write(Path.Combine(messageDir, "menu_dlc02.msgbnd.dcx"), DCX.Type.DCX_DFLT_11000_44_9);
+    var randomized = Run("talk-with-subtitles", Configure);
+    var output = Load(randomized.Data, "TalkParam");
+    string[] voice = { "msgId", "voiceId", "msgId_female", "voiceId_female" };
+    Require(talk.Rows.Take(2).Zip(talk.Rows.Take(2).Reverse()).All(pair =>
+        voice.All(field => SameField(pair.Second, output[pair.First.ID], field))), "talk swaps both subtitle and voice variants");
+    Require(talk.Rows.Take(2).All(row => row.Cells.Where(cell => !voice.Contains(cell.Def.InternalName))
+        .All(cell => Same(cell.Value, output[row.ID][cell.Def.InternalName].Value))), "talk preserves unrelated fields");
+    Require(talk.Rows.Skip(2).All(row => SameRow(row, output[row.ID])), "invalid subtitles and incompatible lines are excluded");
+    Require(fixture.Files.Zip(randomized.Data.Files).Where(pair => Name(pair.First) != "TalkParam")
+        .All(pair => pair.First.Bytes.AsSpan().SequenceEqual(pair.Second.Bytes)), "talk fixture changes a single table");
+}
 
 static BND4 Read(string file) => SFUtil.DecryptERRegulation(file);
 static string Name(BinderFile file) => Path.GetFileNameWithoutExtension(file.Name);

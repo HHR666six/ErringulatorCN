@@ -71,8 +71,9 @@ namespace ErringulatorCN.Cli
     --summon-fp X           FP 倍率（默认 1.0）
     --no-summon-mult        不应用倍率
     --no-summon-costs       不重掷骨灰召唤消耗（FP/HP）
-    --talks                 启用 NPC 对话随机（成组交换台词与语音）
-    --talks-legacy          启用 1.6 版的整套 NPC 对话错位
+    --talks                 启用 NPC 对话随机（校验字幕，按对白组和长度成套交换）
+    --talk-messages <文件>  指定当前游戏语言的已解包菜单字幕包，默认查找 msg\zhocn
+    --talks-legacy          复现 1.6 版对话错位，可能造成异常字幕或过快跳过
     --weapon-motion         启用武器动作模组随机（用别的武器动画）
     --attack-elements       装备效果的子项：攻击元素错位（攻击判定的魔/火/雷/圣伤害槽换位）
                             需同时开启装备效果（默认开启；用 --no-equip 会使其自动跳过）
@@ -315,6 +316,7 @@ namespace ErringulatorCN.Cli
                 RandomizeSummons = !Flag(o, "no-summons"),
                 Summons = summon,
                 RandomizeTalks = Flag(o, "talks") || Flag(o, "talks-legacy"),
+                TalkMessageBundle = Val(o, "talk-messages"),
                 UseLegacyTalkShuffle = Flag(o, "talks-legacy"),
                 RandomizeWeaponMoveset = Flag(o, "weapon-motion"),
                 RandomizeAttackElements = Flag(o, "attack-elements"),

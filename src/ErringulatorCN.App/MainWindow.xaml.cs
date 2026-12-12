@@ -6,7 +6,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -30,16 +29,6 @@ namespace ErringulatorCN.App
             "当前设置不属于任何预设；可直接编辑下方数值，或在上方选择一套预设。",
             null);
         private readonly StringBuilder _logBuffer = new StringBuilder();
-
-        /// <summary>常见安装位置（注册表探测失败时的后备）。</summary>
-        private static readonly string[] DefaultGameDirs =
-        {
-            @"D:\steam\steamapps\common\ELDEN RING\Game",
-            @"C:\Program Files (x86)\Steam\steamapps\common\ELDEN RING\Game",
-            @"C:\Program Files\Steam\steamapps\common\ELDEN RING\Game",
-            @"E:\steam\steamapps\common\ELDEN RING\Game",
-            @"F:\steam\steamapps\common\ELDEN RING\Game",
-        };
 
         private static readonly string StatePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -80,7 +69,7 @@ namespace ErringulatorCN.App
 
         private void LoadDefaults()
         {
-            string gameDir = FindGameDir();
+            string gameDir = EldenRingInstall.FindGameDir();
             if (gameDir != null)
             {
                 InputBox.Text = gameDir;
@@ -103,50 +92,6 @@ namespace ErringulatorCN.App
             }
         }
 
-        /// <summary>通过注册表找 Steam，并解析 libraryfolders.vdf 里的所有库目录。</summary>
-        private static string FindGameDir()
-        {
-            var candidates = new List<string>();
-            try
-            {
-                using RegistryKey key =
-                    Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam") ??
-                    Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Valve\Steam");
-
-                string steamPath = key?.GetValue("InstallPath") as string;
-                if (!string.IsNullOrWhiteSpace(steamPath) && Directory.Exists(steamPath))
-                {
-                    candidates.Add(Path.Combine(steamPath, "steamapps", "common", "ELDEN RING", "Game"));
-
-                    string vdf = Path.Combine(steamPath, "steamapps", "libraryfolders.vdf");
-                    if (File.Exists(vdf))
-                    {
-                        foreach (string line in File.ReadAllLines(vdf))
-                        {
-                            Match m = Regex.Match(line, "\"path\"\\s+\"(.+?)\"");
-                            if (!m.Success) continue;
-                            string lib = m.Groups[1].Value.Replace("\\\\", "\\");
-                            candidates.Add(Path.Combine(lib, "steamapps", "common", "ELDEN RING", "Game"));
-                        }
-                    }
-                }
-            }
-            catch { /* 注册表不可用时退回常见路径 */ }
-
-            candidates.AddRange(DefaultGameDirs);
-
-            foreach (string dir in candidates)
-            {
-                try
-                {
-                    if (File.Exists(Path.Combine(dir, "regulation.bin")))
-                        return dir;
-                }
-                catch { }
-            }
-            return null;
-        }
-
         // ==================== 界面交互 ====================
 
         private void BrowseInput(object sender, RoutedEventArgs e)
@@ -159,6 +104,16 @@ namespace ErringulatorCN.App
         {
             string picked = PickFolder("选择输出目录", OutputBox.Text);
             if (picked != null) OutputBox.Text = picked;
+        }
+
+        private void BrowseTalkMessages(object sender, RoutedEventArgs e)
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "选择当前游戏语言的菜单字幕包",
+                Filter = "菜单字幕包|*.msgbnd.dcx;*.msgbnd",
+            };
+            if (dialog.ShowDialog(this) == true) TalkMessagesBox.Text = dialog.FileName;
         }
 
         private string PickFolder(string title, string initial)
@@ -502,6 +457,7 @@ namespace ErringulatorCN.App
             public bool WeaponAsh { get; set; }
             public bool NpcSpells { get; set; }
             public bool Talks { get; set; }
+            public string TalkMessageBundle { get; set; }
             public bool UseLegacyTalkShuffle { get; set; }
             public bool WeaponMotion { get; set; }
             /// <summary>装备效果的子项：攻击元素错位（1.3.0）。</summary>
@@ -539,6 +495,7 @@ namespace ErringulatorCN.App
                     WeaponAsh = ChkWeaponAsh.IsChecked == true,
                     NpcSpells = ChkNpcSpells.IsChecked == true,
                     Talks = ChkTalks.IsChecked == true,
+                    TalkMessageBundle = TalkMessagesBox.Text?.Trim(),
                     UseLegacyTalkShuffle = ChkLegacyTalks.IsChecked == true,
                     WeaponMotion = ChkWeaponMotion.IsChecked == true,
                     AtkElement = ChkAtkElement.IsChecked == true,
@@ -583,6 +540,7 @@ namespace ErringulatorCN.App
                 ChkWeaponAsh.IsChecked = st.WeaponAsh;
                 ChkNpcSpells.IsChecked = st.NpcSpells;
                 ChkTalks.IsChecked = st.Talks;
+                TalkMessagesBox.Text = st.TalkMessageBundle ?? "";
                 ChkLegacyTalks.IsChecked = st.UseLegacyTalkShuffle;
                 ChkWeaponMotion.IsChecked = st.WeaponMotion;
                 ChkAtkElement.IsChecked = st.AtkElement;
@@ -641,6 +599,7 @@ namespace ErringulatorCN.App
                 Summons = summonSettings,
                 RandomizeWeaponAshLink = ChkWeaponAsh.IsChecked == true,
                 RandomizeTalks = ChkTalks.IsChecked == true,
+                TalkMessageBundle = TalkMessagesBox.Text?.Trim(),
                 UseLegacyTalkShuffle = ChkLegacyTalks.IsChecked == true,
                 RandomizeWeaponMoveset = ChkWeaponMotion.IsChecked == true,
                 RandomizeAttackElements = ChkAtkElement.IsChecked == true,

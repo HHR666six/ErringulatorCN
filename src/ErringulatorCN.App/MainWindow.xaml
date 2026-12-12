@@ -153,14 +153,22 @@
                             <UniformGrid Columns="2">
                                 <StackPanel>
                                     <CheckBox x:Name="ChkTalks" Content="NPC 对话随机"
-                                              ToolTip="在符合条件的台词间成对互换字幕和语音，保留原有对话动作和流程。"/>
+                                              ToolTip="校验字幕并在同组、长度相近的台词间交换字幕和语音。"/>
                                     <CheckBox x:Name="ChkLegacyTalks" Content="沿用旧版对话错位" Style="{StaticResource SubOption}"
                                               IsEnabled="{Binding IsChecked, ElementName=ChkTalks}"
-                                              ToolTip="沿用 1.6 版的整组错位设置，部分对话可能过快跳过。"/>
+                                              ToolTip="复现 1.6 版对话错位，可能造成异常字幕或过快跳过。"/>
                                 </StackPanel>
                                 <CheckBox x:Name="ChkWeaponMotion" Content="武器动作模组随机" VerticalAlignment="Top"
                                           ToolTip="互换近战武器的攻击动作组。"/>
                             </UniformGrid>
+                            <StackPanel Margin="0,8,0,0" IsEnabled="{Binding IsChecked, ElementName=ChkTalks}">
+                                <TextBlock x:Name="TalkMessagesLabel" Style="{StaticResource FieldLabel}" Text="字幕包（留空时查找输入目录的简体中文包）"/>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Content="浏览…" Click="BrowseTalkMessages" Margin="7,0,0,0"
+                                            AutomationProperties.Name="浏览字幕包"/>
+                                    <TextBox x:Name="TalkMessagesBox" AutomationProperties.LabeledBy="{Binding ElementName=TalkMessagesLabel}"/>
+                                </DockPanel>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

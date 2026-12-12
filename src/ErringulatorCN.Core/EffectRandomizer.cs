@@ -804,6 +804,38 @@ namespace ErringulatorCN.Core
 
         private void ProcessTalkVoice(Dictionary<string, BinderFile> byName, string seed, RandomizeReport report)
         {
+            string bundlePath = string.IsNullOrWhiteSpace(_settings.TalkMessageBundle)
+                ? DialogueSubtitles.FindSimplifiedChineseBundle(_settings.InputDir)
+                : _settings.TalkMessageBundle;
+            if (bundlePath == null)
+            {
+                string warning = "NPC 对话随机已跳过：输入目录的 msg\\zhocn 未找到字幕包。请指定已解包的本机字幕包。";
+                report.Warnings.Add(warning);
+                Log(warning);
+                return;
+            }
+
+            DialogueSubtitles subtitles;
+            try
+            {
+                subtitles = DialogueSubtitles.Load(bundlePath);
+            }
+            catch (DllNotFoundException ex)
+            {
+                string warning = $"NPC 对话随机已跳过：无法解压字幕包 {bundlePath}，请确认本机的 Steam 游戏安装完整。{ex.Message}";
+                report.Warnings.Add(warning);
+                Log(warning);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or FormatException)
+            {
+                string warning = $"NPC 对话随机已跳过：无法读取字幕包 {bundlePath}。{ex.Message}";
+                report.Warnings.Add(warning);
+                Log(warning);
+                return;
+            }
+            Log($"对白字幕包：{bundlePath}");
+
             BinderFile file = RequireFile(byName, "TalkParam");
             PARAM talk = ReadRequiredParam(file);
             var index = BuildFieldIndex(talk);
@@ -821,7 +853,9 @@ namespace ErringulatorCN.Core
             int lipSync = index["lipSyncStart"];
             int returnPos = index["returnPos"];
             int forceDisplay = index["isForceDisp"];
-            var pools = new Dictionary<(int LipSync, bool HasFemaleVoice), List<PARAM.Row>>();
+            var pools = new Dictionary<(int RowGroup, int VoiceGroup, int FemaleVoiceGroup, int LipSync,
+                int SubtitleLength, int FemaleSubtitleLength), List<PARAM.Row>>();
+            int invalidTextRows = 0;
 
             foreach (PARAM.Row row in talk.Rows)
             {
@@ -838,7 +872,18 @@ namespace ErringulatorCN.Core
                     defaults.Any(field => Convert.ToDouble(row.Cells[field].Value, CultureInfo.InvariantCulture) != -1))
                     continue;
 
-                var key = (lipSyncStart, femaleMsg > 0);
+                int length = subtitles.GetLengthBand(msg);
+                int femaleLength = femaleMsg > 0 ? subtitles.GetLengthBand(femaleMsg, female: true) : length;
+                if (length == 0 || femaleLength == 0)
+                {
+                    invalidTextRows++;
+                    continue;
+                }
+
+                // Keep both the TalkParam sequence and voice ID prefixes together.
+                // These prefixes are deliberately narrower than a character's voice bank.
+                var key = (row.ID / 100, voice / 1000, femaleVoice > 0 ? femaleVoice / 1000 : -1,
+                    lipSyncStart, length, femaleLength);
                 if (!pools.TryGetValue(key, out var rows))
                     pools[key] = rows = new List<PARAM.Row>();
                 rows.Add(row);
@@ -850,11 +895,12 @@ namespace ErringulatorCN.Core
             foreach (var (key, rows) in pools.OrderBy(pair => pair.Key))
             {
                 if (rows.Count < 2) continue;
-                string poolSeed = FormattableString.Invariant($"{seed}|talk|{key.LipSync}|{key.HasFemaleVoice}");
+                string poolSeed = FormattableString.Invariant(
+                    $"{seed}|talk|{key.RowGroup}|{key.VoiceGroup}|{key.FemaleVoiceGroup}|{key.LipSync}|{key.SubtitleLength}|{key.FemaleSubtitleLength}");
                 var rng = new Random(Permute.SeedToInt(poolSeed));
                 int[] permutation = Permute.BuildPermutation(rows.Count, _settings.Mode, _settings.ShiftAmount, rng);
                 var values = new object[rows.Count];
-                int fields = key.HasFemaleVoice ? 4 : 2;
+                int fields = key.FemaleVoiceGroup >= 0 ? 4 : 2;
                 for (int i = 0; i < fields; i++)
                     PermuteField(rows, voices[i], permutation, values, changedRows);
                 pooledRows += rows.Count;
@@ -872,7 +918,7 @@ namespace ErringulatorCN.Core
                 AffectedRows = changedRows.Count,
                 AffectedFields = affectedFields,
             });
-            Log($"NPC 对话：{pooledRows} 行参与，{changedRows.Count} 行实际变化。");
+            Log($"NPC 对话：排除 {invalidTextRows} 行缺失或无效字幕，{pooledRows} 行参与，{changedRows.Count} 行实际变化。");
         }
 
         /// <summary>
