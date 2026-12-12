@@ -46,13 +46,6 @@ namespace ErringulatorCN.Core
             (115,  "记忆的恩惠"),
         };
 
-        private static readonly string[] CheckFields =
-        {
-            "refId_default", "behaviorId", "spEffectCategory", "goodsUseAnim", "refCategory",
-            "refId_1", "refVirtualWepId", "sfxVariationId", "castSfxId", "fireSfxId", "effectSfxId",
-            "consumeMP", "consumeHP", "useEnableSpEffectType",
-        };
-
         /// <summary>
         /// 对比两份 regulation.bin 的 EquipParamGoods，检查受保护物品是否被动过。
         /// <paramref name="preloadedParamdefs"/> 可传入已载入的定义列表，
@@ -135,16 +128,16 @@ namespace ErringulatorCN.Core
                     continue;
                 }
 
-                foreach (string k in CheckFields)
+                for (int i = 0; i < ra.Cells.Count; i++)
                 {
-                    object va, vb;
-                    try { va = ra[k].Value; } catch { continue; }
-                    try { vb = rb[k].Value; } catch { continue; }
-                    if (!Equals(va, vb))
-                    {
-                        item.ChangedFields++;
-                        if (item.Details.Count < 4) item.Details.Add($"{k}: {va} → {vb}");
-                    }
+                    PARAM.Cell before = ra.Cells[i], after = rb.Cells[i];
+                    string field = before.Def.InternalName;
+                    bool equal = Equals(before.Value, after.Value) ||
+                        (before.Value is byte[] a && after.Value is byte[] b && a.AsSpan().SequenceEqual(b));
+                    if (equal) continue;
+
+                    item.ChangedFields++;
+                    if (item.Details.Count < 4) item.Details.Add($"{field}: {before.Value} → {after.Value}");
                 }
 
                 item.Changed = item.ChangedFields > 0;

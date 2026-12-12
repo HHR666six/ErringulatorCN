@@ -1,5 +1,52 @@
-ErringulatorCN 源码工程说明（1.7.0）
+ErringulatorCN 源码工程说明（1.8.0）
 ====================================================
+1.8.0 兼容与随机化审查
+  测试输入：本机 Steam 安装的 regulation.bin，BND4 校准编号 11730034。
+  包内 194 个条目；使用随附定义读写当前功能所需的参数表。10 张非目标表
+  没有匹配的定义，这些表的原始内容随包保留。游戏文件在测试中仅被读取。
+  旧测试目录里的 vanilla 样本校准编号为 11711000，本次使用 Steam 文件。
+  以下结论来自生成后的参数差异、引用检查和回归用例。实际战斗、过场和
+  资产加载仍需在游戏内抽测，尤其是专用战技、武器动作和敌人 AI。
+
+  选项                           数据侧结论
+  魔法与祷告                     行为、引用、替换与表现字段同源交换。
+  包含敌方专用法术               开启后 ID >= 53000 加入，默认保持原值。
+  战灰                           改战技类型、速度与持握状态字段。专属武器资产仍由游戏决定。
+  道具 / 保守筛选                默认池实际 278 行。宽松池包含常规道具与追忆；
+                                 两种模式均保护关键道具。
+  同时错位资源消耗               已验证法术 MP、战技 FP 和道具 HP/FP 的父项条件。
+                                 骨灰消耗由独立开关控制。
+  装备效果                       已验证武器效果组和单效果护符。护符显式引用保留，
+                                 由其原 SpEffect 行承载新效果。复合及非约定护符保留。
+  攻击判定元素                   AtkParam_Pc/Npc 的魔、火、雷、圣槽按伤害及补正成对换位。
+                                 保留武器基础伤害、物理伤害与视觉参数。要求启用装备效果。
+  敌人伤害抗性                   改常态物理/元素倍率和可置换的状态抗性与补正，
+                                 保留格挡字段与免疫占位；Boss 与非 Boss 分池。
+  敌人韧性                       同时改韧性与架势耐久，并各自保留完整的恢复字段组。
+  解除战灰类别限制               已验证 canMountWep_* 字段。武器自身战灰槽条件仍生效。
+  互换自带战灰                   同武器类型内重映射已存在的战技 ID；同一原战技共用映射。
+  NPC 对话 / 旧版                常规模式限相容对白，台词和语音一起移动；旧版也交换动作等。
+  近战武器动作                   交换动作组和行为变体，保留弓、弩、施法媒介、盾等类型。
+  召唤物完整模式                 重建有效 NPC 与 AI 引用。验证了友方、掉魂、生成数量、
+                                 100% 必触发、总上限为 1 与 2，以及关闭消耗/倍率。
+  多召体积与重复                 复用主召唤时也检查体积。候选不足优先保证体积。
+                                 变体复用与跨骨灰复用会改变候选池。
+  骨灰预设与设置串               六套设置串往返校验，非法串不会部分覆盖当前值。
+  召唤物温和模式                 按全池或编号组互换 NPC、AI、玩家初始化和入场动画。
+                                 保留原有数量及仿身泪滴，骑乘字段由子项控制。
+                                 Steam 样本无有效骑乘项，用隔离构造的参数行覆盖开关。
+  骨灰消耗与倍率                 同组强化骨灰共用一次 HP/FP 抽取；校验 100% HP
+                                 和上下限相等。血量与伤害使用实际引用的强化曲线。
+                                 FP 调整友方召唤 NPC 的已有 FP。
+  洗牌 / 顺移 / 倒序             效果置换与温和召唤使用所选模式，完整召唤仍用独立随机序列。
+                                 同版本、种子、选项、输入可复现参数内容；加密文件有随机 IV。
+
+  复测（从仓库根目录运行，替换 Game 路径）：
+  dotnet run --project src/tools/VerifyCurrent -c Release -- "<Steam 下的 Game 目录>" src/ErringulatorCN.App/paramdefs
+  输出到独立临时目录。检查全开、确定性、NoOp、Boss 与非 Boss 单池、
+  道具宽松/消耗关闭、旧版对话、温和召唤和骑乘、完整召唤边界、
+  缺少目标定义时拒绝覆盖，以及受保护道具逐字段一致。
+
 1.7.0 对话随机与界面优化
   · 对比随附与 Steam 安装目录的 regulation.bin。两份 TalkParam 都有
     10,309 行，其中 331 条正台词 ID 的对白与语音 ID 不匹配。
@@ -217,15 +264,13 @@ IsGoodsAnyType0（非保守模式）同步放行 type 3。道具池 234→259 �
 二、构建方法
 ----------------------------------------------------
   图形界面（自包含单文件）：
-    cd src\ErringulatorCN.App
-    dotnet publish -c Release -r win-x64 --self-contained true ^
+    dotnet publish src\ErringulatorCN.App -c Release -r win-x64 --self-contained true ^
       -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true ^
-      -p:IncludeNativeLibrariesForSelfExtract=true -o ..\..\_publish
+      -p:IncludeNativeLibrariesForSelfExtract=true -o _publish
 
   命令行工具：
-    cd src\ErringulatorCN.Cli
-    dotnet publish -c Release -r win-x64 --self-contained true ^
-      -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o ..\..\_publish_cli
+    dotnet publish src\ErringulatorCN.Cli -c Release -r win-x64 --self-contained true ^
+      -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o _publish_cli
 
   运行需要 .NET 8 SDK。paramdefs（194 个 xml）会随 App 工程自动复制到输出目录。
 

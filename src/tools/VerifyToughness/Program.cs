@@ -124,6 +124,16 @@ foreach (string f in new[] { "nameId", "npcType", "isSoulGetByBoss", "def_mag", 
 // ---- 变动统计 ----
 int moved = byA.Count(kv => byB.TryGetValue(kv.Key, out PARAM.Row rb) && I(kv.Value, "toughness") != I(rb, "toughness"));
 Console.WriteLine($"  档位实际发生变化的行数: {moved}");
+int stanceMoved = byA.Values.Count(r => !CellEquals(r["superArmorDurability"].Value, byB[r.ID]["superArmorDurability"].Value));
+if (stanceMoved == 0) problems++;
+foreach (var pool in byA.Values.GroupBy(IsBoss))
+{
+    (double, double, double) Key(PARAM.Row r) =>
+        (D(r, "superArmorDurability"), D(r, "superArmorRecoverCorrection"), D(r, "saRecoveryRate"));
+    if (!pool.Select(Key).Order().SequenceEqual(pool.Select(r => Key(byB[r.ID])).Order())) problems++;
+    if ((!bossMode && pool.Key) && pool.Any(r => Key(r) != Key(byB[r.ID]))) problems++;
+}
+Console.WriteLine($"  架势耐久实际发生变化的行数: {stanceMoved}");
 
 Console.WriteLine(problems == 0
     ? "RESULT: PASS - all enemy-toughness invariants hold"

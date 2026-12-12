@@ -37,7 +37,7 @@ namespace ErringulatorCN.Core
         /// <summary>初始多召几率 %（一个骨灰一次召出多于 1 个敌人的概率）。</summary>
         public int MultiBuddyInitialChance { get; set; } = 50;
 
-        /// <summary>多召上限：最多一次召出的数量（1 = 不多召；上限 9 → 最多 10 个）。</summary>
+        /// <summary>多召上限：一次最多召出的总数量（1 = 不多召，最大 9）。</summary>
         public int MultiBuddyMax { get; set; } = 5;
 
         /// <summary>追加多召几率 %（已有 2+ 个时，再追加第 3、4、5… 个的概率）。</summary>
@@ -83,7 +83,7 @@ namespace ErringulatorCN.Core
         /// <summary>伤害倍率（加法落在 SpEffect 290000-290010 的物/魔/火/雷/暗攻击倍率上）。</summary>
         public double DamageMultiplier { get; set; } = 3.0;
 
-        /// <summary>FP 倍率（仅在完整模式下对克隆出来的召唤 NPC 的 mp 生效；1.0 = 不变）。</summary>
+        /// <summary>召唤物自身 FP 倍率。完整模式作用于克隆，温和模式作用于友方召唤 NPC。</summary>
         public double FpMultiplier { get; set; } = 1.0;
 
         // ==== 温和模式参数（1.0.x 行为）====
@@ -163,33 +163,48 @@ namespace ErringulatorCN.Core
                 return false;
             }
 
-            List<string> parts = text.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                                     .Select(p => p.Trim()).ToList();
-            if (parts.Count < 6)
+            var parts = text.Trim().TrimEnd(',').Split(',', StringSplitOptions.TrimEntries);
+            if (parts.Length < 6)
             {
-                error = $"设置串至少需要 6 项（当前 {parts.Count} 项）。请完整复制原版随机器的 Settings Preset。";
+                error = $"设置串至少需要 6 项（当前 {parts.Length} 项）。请完整复制原版随机器的 Settings Preset。";
                 return false;
             }
 
             var ci = CultureInfo.InvariantCulture;
             try
             {
-                var d = new SummonSettings();   // 缺项默认值
+                // 完整验证后才更新当前设置。旧设置串省略的字段取预设默认值。
+                var parsed = new SummonSettings();
                 int i = 0;
-                VariantReuseChance = int.Parse(parts[i++], ci);
-                MultiBuddyInitialChance = int.Parse(parts[i++], ci);
-                MultiBuddyMax = int.Parse(parts[i++], ci);
-                MultiBuddyAdditionalChance = int.Parse(parts[i++], ci);
-                MultiBuddyDupeChance = int.Parse(parts[i++], ci);
-                BuddyReuse = bool.Parse(parts[i++]);
-                if (i < parts.Count) HpMultiplier = double.Parse(parts[i++], ci);
-                if (i < parts.Count) DamageMultiplier = double.Parse(parts[i++], ci);
-                if (i < parts.Count) FpCostMin = int.Parse(parts[i++], ci);
-                if (i < parts.Count) FpCostMax = int.Parse(parts[i++], ci);
-                if (i < parts.Count) HpCostChance = int.Parse(parts[i++], ci);
-                if (i < parts.Count) HpCostMin = int.Parse(parts[i++], ci);
-                if (i < parts.Count) HpCostMax = int.Parse(parts[i++], ci);
-                if (i < parts.Count) ForbidLargeMultiBuddies = bool.Parse(parts[i++]);
+                parsed.VariantReuseChance = int.Parse(parts[i++], ci);
+                parsed.MultiBuddyInitialChance = int.Parse(parts[i++], ci);
+                parsed.MultiBuddyMax = int.Parse(parts[i++], ci);
+                parsed.MultiBuddyAdditionalChance = int.Parse(parts[i++], ci);
+                parsed.MultiBuddyDupeChance = int.Parse(parts[i++], ci);
+                parsed.BuddyReuse = bool.Parse(parts[i++]);
+                if (i < parts.Length) parsed.HpMultiplier = double.Parse(parts[i++], ci);
+                if (i < parts.Length) parsed.DamageMultiplier = double.Parse(parts[i++], ci);
+                if (i < parts.Length) parsed.FpCostMin = int.Parse(parts[i++], ci);
+                if (i < parts.Length) parsed.FpCostMax = int.Parse(parts[i++], ci);
+                if (i < parts.Length) parsed.HpCostChance = int.Parse(parts[i++], ci);
+                if (i < parts.Length) parsed.HpCostMin = int.Parse(parts[i++], ci);
+                if (i < parts.Length) parsed.HpCostMax = int.Parse(parts[i++], ci);
+                if (i < parts.Length) parsed.ForbidLargeMultiBuddies = bool.Parse(parts[i++]);
+
+                VariantReuseChance = parsed.VariantReuseChance;
+                MultiBuddyInitialChance = parsed.MultiBuddyInitialChance;
+                MultiBuddyMax = parsed.MultiBuddyMax;
+                MultiBuddyAdditionalChance = parsed.MultiBuddyAdditionalChance;
+                MultiBuddyDupeChance = parsed.MultiBuddyDupeChance;
+                BuddyReuse = parsed.BuddyReuse;
+                HpMultiplier = parsed.HpMultiplier;
+                DamageMultiplier = parsed.DamageMultiplier;
+                FpCostMin = parsed.FpCostMin;
+                FpCostMax = parsed.FpCostMax;
+                HpCostChance = parsed.HpCostChance;
+                HpCostMin = parsed.HpCostMin;
+                HpCostMax = parsed.HpCostMax;
+                ForbidLargeMultiBuddies = parsed.ForbidLargeMultiBuddies;
                 Clamp();
                 return true;
             }
@@ -258,10 +273,10 @@ namespace ErringulatorCN.Core
                 "同族变体复用 50%、多召多达 8 个、允许骨灰重复、血 ×1.5、伤害 ×2。",
                 "50,100,8,80,100,False,1.5,2,30,60,10,300,600,False,"),
             new SummonPreset("playground", "游乐场",
-                "必多召、血 ×10、伤害 ×3、骨灰召唤不消耗 FP/HP。纯粹的混乱。",
+                "90% 初始多召、血 ×10、伤害 ×3、骨灰召唤不消耗 FP/HP。",
                 "20,90,8,50,50,False,10,3,0,0,0,0,0,True,"),
             new SummonPreset("balanced", "均衡",
-                "温和多召（最多 3 个）、血量与伤害保持原样（×1）。",
+                "20% 初始多召（最多 3 个），血量与伤害保持原样（×1）。",
                 "30,20,3,50,100,False,1,1,30,100,10,300,900,True,"),
         };
     }

@@ -116,9 +116,9 @@
                                           Checked="EquipUi_Changed" Unchecked="EquipUi_Changed"
                                           ToolTip="互换护符与武器附带的效果。"/>
                                 <CheckBox x:Name="ChkAtkElement" Content="同时错位攻击元素" Style="{StaticResource SubOption}"
-                                          ToolTip="互换攻击的魔力、火焰、雷电和圣属性伤害，同时错位视觉变体。"/>
+                                          ToolTip="互换攻击判定表内的魔力、火焰、雷电和圣属性伤害。"/>
                                 <CheckBox x:Name="ChkCost" Content="同时错位资源消耗" Margin="0,5,0,0"
-                                          IsChecked="True" ToolTip="MP、耐力、使用次数等资源消耗随之错位。"/>
+                                          IsChecked="True" ToolTip="同时互换法术、战灰与道具的常用消耗字段。"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}" Margin="6,0,0,0">
@@ -126,21 +126,21 @@
                                 <TextBlock Style="{StaticResource CardHeader}" Text="敌人与战斗"/>
                                 <CheckBox x:Name="ChkEnemyResist" Content="敌人伤害抗性随机"
                                           Checked="ResistUi_Changed" Unchecked="ResistUi_Changed"
-                                          ToolTip="在同类敌人间互换异常状态抗性与元素减伤。"/>
+                                          ToolTip="在同类敌人间互换常态伤害倍率与异常状态抗性。"/>
                                 <WrapPanel>
                                     <CheckBox x:Name="ChkResistNonBoss" Content="非 Boss" IsChecked="True" Style="{StaticResource SubOption}"/>
                                     <CheckBox x:Name="ChkResistBoss" Content="Boss" Style="{StaticResource SubOption}" Margin="10,0,0,0"/>
                                 </WrapPanel>
                                 <CheckBox x:Name="ChkToughness" Content="敌人韧性随机"
                                           Checked="ToughnessUi_Changed" Unchecked="ToughnessUi_Changed"
-                                          ToolTip="在同类敌人间互换韧性与恢复补正。"/>
+                                          ToolTip="在同类敌人间互换韧性、架势耐久及恢复补正。"/>
                                 <WrapPanel>
                                     <CheckBox x:Name="ChkToughnessNonBoss" Content="非 Boss" IsChecked="True" Style="{StaticResource SubOption}"/>
                                     <CheckBox x:Name="ChkToughnessBoss" Content="Boss" Style="{StaticResource SubOption}" Margin="10,0,0,0"/>
                                 </WrapPanel>
                                 <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource Brush.Border}" Margin="0,8,0,7"/>
                                 <CheckBox x:Name="ChkUnlockAsh" Content="解除战灰武器限制" IsChecked="True"
-                                          ToolTip="任意武器都能装任意战灰。"/>
+                                          ToolTip="放宽战灰所允许的武器类别，保留武器自身的战灰槽限制。"/>
                                 <CheckBox x:Name="ChkWeaponAsh" Content="互换武器自带战灰"
                                           ToolTip="随机更换武器原本装有的战灰。"/>
                             </StackPanel>
@@ -159,7 +159,7 @@
                                               ToolTip="沿用 1.6 版的整组错位设置，部分对话可能过快跳过。"/>
                                 </StackPanel>
                                 <CheckBox x:Name="ChkWeaponMotion" Content="武器动作模组随机" VerticalAlignment="Top"
-                                          ToolTip="武器攻击动作互换，攻击距离与手感随之变化。"/>
+                                          ToolTip="互换近战武器的攻击动作组。"/>
                             </UniformGrid>
                         </StackPanel>
                     </Border>
@@ -252,10 +252,10 @@
                                         <WrapPanel>
                                             <RadioButton x:Name="RadSummonAll" GroupName="SummonPool" Content="全部条目" IsChecked="True"
                                                          ToolTip="所有骨灰共用一个池，可能召出后期或 DLC 敌人。"/>
-                                            <RadioButton x:Name="RadSummonSame" GroupName="SummonPool" Content="仅同段位"
-                                                         ToolTip="只在同段位内互换，强度变化更小。"/>
+                                            <RadioButton x:Name="RadSummonSame" GroupName="SummonPool" Content="同编号组"
+                                                         ToolTip="按召唤条目的编号分组，在组内互换。"/>
                                         </WrapPanel>
-                                        <CheckBox x:Name="ChkSummonRidden" Content="同时错位骑乘形态" IsChecked="True"/>
+                                        <CheckBox x:Name="ChkSummonRidden" Content="同时换位骑乘参数" IsChecked="True"/>
                                     </StackPanel>
 
                                     <Border BorderThickness="0,1,0,0" BorderBrush="{StaticResource Brush.Border}" Margin="0,6,0,6"/>

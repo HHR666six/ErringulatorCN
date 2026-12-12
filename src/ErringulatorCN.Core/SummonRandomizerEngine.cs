@@ -47,7 +47,7 @@ namespace ErringulatorCN.Core
     /// 与原版的差异（都属于安全/体验改进，不改变游戏内效果）：
     ///   · 仿身泪滴分支不再创建用不到的孤儿克隆行；
     ///   · 每次运行先清理上一轮生成的克隆行（名字以 buddyRando 开头），可反复运行不膨胀；
-    ///   · 敌人选择陷入极端重试时不再报错中止，而是强制接受并记录警告；
+    ///   · 按体积、复用及变体规则直接选取候选；
     ///   · 写回前把行按 ID 排序（保证参数表结构规范）。
     /// </summary>
     public sealed class SummonRandomizerEngine
@@ -102,7 +102,7 @@ namespace ErringulatorCN.Core
 
             public bool Has(string field) => Fields.ContainsKey(field);
 
-            public PARAM.Row Find(int id) => Param.Rows.Find(r => r.ID == id);
+
         }
 
         private static long SafeToLong(object v)
@@ -176,13 +176,13 @@ namespace ErringulatorCN.Core
             return new ParamRef { Name = name, File = file, Param = p, Fields = fields };
         }
 
-        /// <summary>克隆一行：全新 ID、复制全部单元格值、自定义行名，插到源行之后。</summary>
+        /// <summary>用新 ID 和名称复制参数行，写回时统一排序。</summary>
         private static PARAM.Row CloneRow(PARAM param, PARAM.Row source, int newId, string name)
         {
             var row = new PARAM.Row(newId, name, param.AppliedParamdef);
             for (int i = 0; i < row.Cells.Count && i < source.Cells.Count; i++)
                 row.Cells[i].Value = source.Cells[i].Value;
-            param.Rows.Insert(param.Rows.IndexOf(source) + 1, row);
+            param.Rows.Add(row);
             return row;
         }
 
@@ -203,14 +203,42 @@ namespace ErringulatorCN.Core
                 res.Skipped = true;
                 return res;
             }
-            ParamRef sp = Load(regulation, "SpEffectParam", false, res);
-            ParamRef goods = Load(regulation, "EquipParamGoods", false, res);
-
-            if (!buddy.Has("npcParamId") || !buddy.Has("npcThinkParamId"))
+            bool adjustRates = _s.ApplyMultipliers && (_s.HpMultiplier != 1 || _s.DamageMultiplier != 1);
+            ParamRef sp = Load(regulation, "SpEffectParam", adjustRates, res);
+            ParamRef goods = Load(regulation, "EquipParamGoods", _s.RandomizeAshCosts, res);
+            if ((adjustRates && sp == null) || (_s.RandomizeAshCosts && goods == null))
             {
                 res.Skipped = true;
-                res.Warnings.Add("BuddyParam 缺少 npcParamId / npcThinkParamId 字段，召唤物随机化已跳过。");
                 return res;
+            }
+
+            string[] buddyFields =
+            {
+                "npcParamId", "npcThinkParamId", "npcParamId_ridden", "npcThinkParamId_ridden",
+                "npcPlayerInitParamId", "generateAnimId", "appearOnAroundSekihi", "pcFollowType",
+                "x_offset", "z_offset",
+            };
+            string[] npcFields =
+            {
+                "behaviorVariationId", "teamType", "itemLotId_enemy", "itemLotId_map",
+                "GameClearSpEffectID", "getSoul", "hitHeight", "hitRadius", "chrHitRadius",
+            };
+            CheckFields(buddy, buddyFields.Concat(Enumerable.Range(0, 11).Select(i => "dopingSpEffect_lv" + i)));
+            CheckFields(npc, npcFields.Concat(Enumerable.Range(0, 32).Select(i => "spEffectID" + i)));
+            CheckFields(think, new[] { "isBuddyAI" });
+            if (_s.RandomizeAshCosts) CheckFields(goods, new[] { "goodsUseAnim", "goodsType", "consumeMP", "consumeHP" });
+            if (_s.ApplyMultipliers && _s.FpMultiplier != 1) CheckFields(npc, new[] { "mp" });
+            if (res.Warnings.Count > 0)
+            {
+                res.Skipped = true;
+                return res;
+            }
+
+            void CheckFields(ParamRef table, IEnumerable<string> required)
+            {
+                string[] missing = required.Where(f => !table.Has(f)).ToArray();
+                if (missing.Length > 0)
+                    res.Warnings.Add($"{table.Name} 缺少召唤物所需字段：{string.Join(", ", missing)}");
             }
 
             // ---- 1) 构建敌人池（在修改任何数据之前完成）----
@@ -249,7 +277,8 @@ namespace ErringulatorCN.Core
                 return res;
             }
 
-            var fullPool = new List<(int NpcId, int ThinkId, PARAM.Row NpcRow)>(pool);
+            var usedEnemies = new HashSet<int>();
+            var usedFamilies = new HashSet<int>();
             bool poolFallbackUsed = false;
 
             // ---- 2) 清理上一轮生成的克隆行 ----
@@ -259,160 +288,90 @@ namespace ErringulatorCN.Core
 
             // ---- 3) BuddyParam：清空旧数据 + 多召展开 ----
             List<PARAM.Row> rows = buddy.Param.Rows;
-            int bases = 0, children = 0;
-            for (int j = 0; j < rows.Count; j++)
-            {
-                PARAM.Row row = rows[j];
-                if (row.ID == 0) continue;
-                if (row.ID % 100 != 0)
-                {
-                    rows.RemoveAt(j);   // 原版行为：旧的多召子行全部清除后按设置重建
-                    j--;
-                    continue;
-                }
-                bases++;
-                buddy.SetInt(row, "npcParamId", -1);
+            rows.RemoveAll(r => r.ID > 0 && r.ID % 100 != 0);
+            var bases = rows.Where(r => r.ID > 0).ToArray();
+            var chosenByBase = new Dictionary<int, (int NpcId, int ThinkId, PARAM.Row NpcRow)>();
+            var offsets = new Dictionary<int, double>();
 
-                if (_s.MultiBuddyMax > 1 && rng.Next(1, 100) <= _s.MultiBuddyInitialChance)
-                {
-                    CloneRow(buddy.Param, rows[j], rows[j].ID + 1, CloneNamePrefix + " " + (rows[j].ID + 1));
-                    j++; children++;
-                    for (int k = 1; k < _s.MultiBuddyMax; k++)
-                    {
-                        if (rng.Next(1, 100) <= _s.MultiBuddyAdditionalChance)
-                        {
-                            CloneRow(buddy.Param, rows[j], rows[j].ID + 1, CloneNamePrefix + " " + (rows[j].ID + 1));
-                            j++; children++;
-                        }
-                        else break;
-                    }
-                }
+            foreach (PARAM.Row baseRow in bases)
+            {
+                if (_s.MultiBuddyMax == 1 || !Roll(rng, _s.MultiBuddyInitialChance)) continue;
+                CloneRow(buddy.Param, baseRow, baseRow.ID + 1, CloneNamePrefix + " " + (baseRow.ID + 1));
+                for (int child = 2; child < _s.MultiBuddyMax && Roll(rng, _s.MultiBuddyAdditionalChance); child++)
+                    CloneRow(buddy.Param, baseRow, baseRow.ID + child, CloneNamePrefix + " " + (baseRow.ID + child));
             }
-            res.BuddyBases = bases;
-            res.BuddyChildren = children;
-            Log($"召唤物随机化：处理 {bases} 个骨灰条目，其中生成 {children} 个多召副本。");
+            rows.Sort((a, b) => a.ID.CompareTo(b.ID));
+            res.BuddyBases = bases.Length;
+            res.BuddyChildren = rows.Count(r => r.ID > 0 && r.ID % 100 != 0);
+            Log($"召唤物随机化：处理 {res.BuddyBases} 个骨灰条目，计划生成 {res.BuddyChildren} 个多召副本。");
 
-            var byId = new Dictionary<int, PARAM.Row>();
-            foreach (PARAM.Row r in rows)
-                if (r.ID > 0) byId[r.ID] = r;
-
-            var usedNpcIds = new HashSet<int>(npc.Param.Rows.Select(r => r.ID));
-            var usedThinkIds = new HashSet<int>(think.Param.Rows.Select(r => r.ID));
-
-            // ---- 4) 逐个骨灰选择敌人 + 克隆驯服 ----
+            var usedNpcIds = npc.Param.Rows.Select(r => r.ID).ToHashSet();
+            var usedThinkIds = think.Param.Rows.Select(r => r.ID).ToHashSet();
+            var withoutAssignment = new HashSet<int>();
             int shortSlots = 0;
-            int assignmentFailures = 0;
-            for (int l = 0; l < rows.Count; l++)
+
+            var multiPool = _s.ForbidLargeMultiBuddies
+                ? pool.Where(x => npc.GetDbl(x.NpcRow, "hitHeight") + npc.GetDbl(x.NpcRow, "hitRadius")
+                    <= MaxMultiBuddySize).ToList()
+                : pool;
+            var multiIds = multiPool.Select(x => x.NpcId).ToHashSet();
+
+            foreach (PARAM.Row row3 in rows)
             {
-                PARAM.Row row3 = rows[l];
-                if (row3.ID == 0) continue;
+                if (row3.ID <= 0) continue;
 
-                int num9 = row3.ID - row3.ID % 100;
-                bool flag = l > 0 && row3.ID - rows[l - 1].ID == 1;
-                bool isChild = row3.ID % 100 != 0;
-                bool isMimic = num9 == MimicBuddyId;
-
-                if (pool.Count == 0)
+                int baseId = row3.ID - row3.ID % 100;
+                bool isChild = row3.ID != baseId;
+                if (baseId == MimicBuddyId)
                 {
-                    if (!poolFallbackUsed)
+                    buddy.SetInt(row3, "npcParamId", isChild ? 100000010 : 133201000);
+                    buddy.SetInt(row3, "npcThinkParamId", isChild ? 100000010 : 133200000);
+                    if (isChild)
                     {
-                        poolFallbackUsed = true;
-                        res.Warnings.Add("敌人池在分配过程中被耗尽（「允许骨灰重复」关闭且候选太少），" +
-                                         "已自动回退为允许重复。建议开启「允许骨灰重复」或减少多召。");
-                        Log("召唤物随机化：敌人池耗尽，自动回退为允许重复。");
-                    }
-                    pool = new List<(int NpcId, int ThinkId, PARAM.Row NpcRow)>(fullPool);
-                    if (pool.Count == 0) { assignmentFailures++; continue; }
-                }
-
-                // ---- 4a) 选择候选 ----
-                // 与已分配的敌人比较：同族时按「变体复用几率」决定接受或重选；
-                // 多召子行不允许体积过大的敌人（否则一群巨型敌人会挤在一起）。
-                int num3 = rng.Next(0, pool.Count);
-                long scanCount = 0;
-                bool accepted = false;
-                while (!accepted)
-                {
-                    accepted = true;
-                    for (int m = 0; m < rows.Count; m++)
-                    {
-                        scanCount++;
-                        if (scanCount >= 3_000_000L + pool.Count)
-                        {
-                            res.Warnings.Add("召唤物随机化的敌人选择陷入长时间重试，已强制接受当前候选。" +
-                                             "建议开启「允许骨灰重复」或降低多召设置。");
-                            goto accept;
-                        }
-
-                        int num5 = (int)buddy.GetInt(rows[m], "npcParamId");
-                        int num6 = pool[num3].NpcId;
-
-                        if (!_s.BuddyReuse && num6 - num6 % 1000 == num5 - num5 % 1000)
-                        {
-                            if (rng.Next(1, 100) <= _s.VariantReuseChance) goto accept;   // 接受
-                            RerollCandidate(ref num3, ref scanCount, pool.Count, rng);
-                            accepted = false;
-                            break;
-                        }
-                        if (isChild && _s.ForbidLargeMultiBuddies)
-                        {
-                            PARAM.Row src = pool[num3].NpcRow;
-                            double size = npc.GetDbl(src, "hitHeight") + npc.GetDbl(src, "hitRadius");
-                            if (size > MaxMultiBuddySize)
-                            {
-                                RerollCandidate(ref num3, ref scanCount, pool.Count, rng);
-                                accepted = false;
-                                break;
-                            }
-                        }
-                    }
-                }
-                accept:
-
-                // ---- 4b) 多召重复：第 2+ 个副本按概率复用第 1 个的敌人 ----
-                int num10, num11;
-                if (flag && rng.Next(1, 100) <= _s.MultiBuddyDupeChance)
-                {
-                    PARAM.Row baseRow = byId.TryGetValue(num9, out PARAM.Row br) ? br : null;
-                    num10 = baseRow != null ? (int)buddy.GetInt(baseRow, "npcParamId") : pool[num3].NpcId;
-                    num11 = baseRow != null ? (int)buddy.GetInt(baseRow, "npcThinkParamId") : pool[num3].ThinkId;
-                }
-                else
-                {
-                    num10 = pool[num3].NpcId;
-                    num11 = pool[num3].ThinkId;
-                    if (!_s.BuddyReuse) pool.RemoveAt(num3);
-                }
-
-                if (isMimic)
-                {
-                    // ---- 仿身泪滴特例（不克隆，直接指向原版友方数据）----
-                    if (row3.ID == num9)
-                    {
-                        buddy.SetInt(row3, "npcParamId", 133201000);
-                        buddy.SetInt(row3, "npcThinkParamId", 133200000);
-                    }
-                    else
-                    {
-                        buddy.SetInt(row3, "npcParamId", 100000010);
-                        buddy.SetInt(row3, "npcThinkParamId", 100000010);
                         buddy.SetInt(row3, "npcPlayerInitParamId", 26050);
                         buddy.SetInt(row3, "generateAnimId", 60500);
                         buddy.SetInt(row3, "pcFollowType", 0);
                     }
-                    Log($"  仿身泪滴 {row3.ID}：使用原版玩家复制体配置。");
                     continue;
                 }
 
-                // ---- 4c) 克隆 + 驯服 ----
-                PARAM.Row srcNpc = npc.Find(num10);
-                PARAM.Row srcThink = think.Find(num11);
-                if (srcNpc == null || srcThink == null)
+                (int NpcId, int ThinkId, PARAM.Row NpcRow) selected;
+                if (isChild && chosenByBase.TryGetValue(baseId, out var primary) &&
+                    multiIds.Contains(primary.NpcId) && Roll(rng, _s.MultiBuddyDupeChance))
                 {
-                    res.Warnings.Add($"敌人 {num10} 或其 AI {num11} 不存在，骨灰 {row3.ID} 未改动。");
-                    assignmentFailures++;
-                    continue;
+                    selected = primary;
                 }
+                else
+                {
+                    var fitting = isChild ? multiPool : pool;
+                    if (fitting.Count == 0)
+                    {
+                        withoutAssignment.Add(row3.ID);
+                        continue;
+                    }
+
+                    var eligible = fitting;
+                    if (!_s.BuddyReuse)
+                    {
+                        eligible = fitting.Where(x => !usedEnemies.Contains(x.NpcId) &&
+                            (!usedFamilies.Contains(x.NpcId / 1000) || Roll(rng, _s.VariantReuseChance))).ToList();
+                        if (eligible.Count == 0)
+                        {
+                            // 优先保住体积限制。高度受限的输入可能用尽可选的不同敌人。
+                            eligible = fitting;
+                            poolFallbackUsed = true;
+                        }
+                    }
+                    selected = eligible[rng.Next(eligible.Count)];
+                    usedEnemies.Add(selected.NpcId);
+                    usedFamilies.Add(selected.NpcId / 1000);
+                }
+
+                if (!isChild) chosenByBase.Add(baseId, selected);
+                int num10 = selected.NpcId;
+                int num11 = selected.ThinkId;
+                PARAM.Row srcNpc = selected.NpcRow;
+                PARAM.Row srcThink = thinkRowById[num11];
 
                 int num12 = num10;
                 while (usedNpcIds.Contains(num12)) num12++;
@@ -441,9 +400,12 @@ namespace ErringulatorCN.Core
                 for (int n = 0; n <= 31; n++)
                 {
                     string f = "spEffectID" + n;
-                    if (!npc.Has(f)) continue;
                     long v = npc.GetInt(cloneNpc, f);
-                    if (v >= 7000 && v < 7700) npc.SetInt(cloneNpc, f, -1);
+                    if (v >= 7000 && v < 7700)
+                    {
+                        npc.SetInt(cloneNpc, f, -1);
+                        v = -1;
+                    }
                     if (v <= 0 && filled < friendFills.Length)
                     {
                         npc.SetInt(cloneNpc, f, friendFills[filled]);
@@ -466,17 +428,17 @@ namespace ErringulatorCN.Core
 
                 double chr = npc.GetDbl(cloneNpc, "chrHitRadius");
                 double xv = 0;
-                if (flag && l > 0)
-                {
-                    double pv = buddy.GetDbl(rows[l - 1], "x_offset");
-                    xv = pv >= 0 ? pv + chr : pv - chr;
-                    xv *= -1;
-                }
+                if (isChild && offsets.TryGetValue(baseId, out double previousOffset))
+                    xv = previousOffset >= 0 ? -previousOffset - chr : -previousOffset + chr;
+                offsets[baseId] = xv;
                 buddy.SetDbl(row3, "x_offset", xv);
                 buddy.SetDbl(row3, "z_offset", -chr);
 
                 for (int n = 0; n <= 10; n++)
-                    buddy.SetInt(row3, "dopingSpEffect_lv" + n, 290000 + n);
+                {
+                    string field = "dopingSpEffect_lv" + n;
+                    if (buddy.GetInt(row3, field) <= 0) buddy.SetInt(row3, field, 290000 + n);
+                }
             }
 
             if (shortSlots > 0)
@@ -484,8 +446,14 @@ namespace ErringulatorCN.Core
                 res.ShortEffectSlots = shortSlots;
                 res.Warnings.Add($"{shortSlots} 个召唤克隆没有足够的空效果槽，未能补满 3 个友方特效（仍可正常使用）。");
             }
-            if (assignmentFailures > 0)
-                res.Warnings.Add($"{assignmentFailures} 个骨灰条目未能分配敌人（保持未改动状态）。");
+            if (withoutAssignment.Count > 0)
+            {
+                rows.RemoveAll(r => withoutAssignment.Contains(r.ID));
+                res.BuddyChildren -= withoutAssignment.Count;
+                res.Warnings.Add($"{withoutAssignment.Count} 个多召副本缺少满足体积限制的敌人，已省略。");
+            }
+            if (poolFallbackUsed)
+                res.Warnings.Add("部分骨灰用尽未使用的合格候选，允许从满足体积限制的敌人中复用。");
 
             res.Reports.Add(new ParamReport
             {
@@ -493,7 +461,7 @@ namespace ErringulatorCN.Core
                 ParamType = buddy.Param.ParamType,
                 Description = "召唤物（完整随机化：换敌 + 多召）",
                 TotalRows = rows.Count,
-                AffectedRows = res.ClonesCreated + children,
+                AffectedRows = res.ClonesCreated + rows.Count(r => r.ID > 0 && r.ID / 100 == MimicBuddyId / 100),
                 AffectedFields = 14,
             });
             res.Reports.Add(new ParamReport
@@ -519,7 +487,7 @@ namespace ErringulatorCN.Core
             if (sp != null && _s.ApplyMultipliers &&
                 (Math.Abs(_s.HpMultiplier - 1.0) > 0.0001 || Math.Abs(_s.DamageMultiplier - 1.0) > 0.0001))
             {
-                int touched = SummonTuner.ApplyRateDeltas(sp.Param, _s.HpMultiplier, _s.DamageMultiplier, _log);
+                int touched = SummonTuner.ApplyRateDeltas(buddy.Param, sp.Param, _s.HpMultiplier, _s.DamageMultiplier, _log);
                 if (touched > 0)
                 {
                     res.Reports.Add(new ParamReport
@@ -578,24 +546,13 @@ namespace ErringulatorCN.Core
             SortAndWrite(think);
             if (goods != null && res.CostRowsTouched > 0) goods.File.Bytes = goods.Param.Write();
 
-            Log($"召唤物随机化完成：克隆敌人 NPC {res.ClonesCreated} 个，多召副本 {children} 个，敌人池 {res.PoolSize} 个。");
+            Log($"召唤物随机化完成：克隆敌人 NPC {res.ClonesCreated} 个，多召副本 {res.BuddyChildren} 个，敌人池 {res.PoolSize} 个。");
             return res;
         }
 
-        /// <summary>重选候选：前 100 万次随机跳，之后顺序推进（与原版一致，保证一定能结束）。</summary>
-        private static void RerollCandidate(ref int num3, ref long scanCount, int poolCount, Random rng)
-        {
-            if (scanCount < 1_000_000) num3 = rng.Next(0, poolCount);
-            else
-            {
-                num3++;
-                if (num3 >= poolCount) num3 = 0;
-            }
-        }
+        private static bool Roll(Random rng, int percent) => rng.Next(100) < percent;
 
-        /// <summary>
-        /// 数字截断法找配套 AI：依次尝试精确 ID、去尾 1~6 位（取最大者，等价于原版从后往前扫描）。
-        /// </summary>
+        /// <summary>按 NPC 编号尝试寻找最具体的对应 AI 行。</summary>
         private static int ResolveThinkId(int npcId, HashSet<int> thinkIds)
         {
             int pow = 1;
@@ -631,61 +588,43 @@ namespace ErringulatorCN.Core
         }
 
         /// <summary>
-        /// 骨灰召唤消耗重掷：把所有 goodsUseAnim=34 的行按设置重掷 FP/HP 消耗；
-        /// 非整百的子行沿用同一组内上一行的消耗（与原版一致）。
+        /// 重掷骨灰消耗。同一编号组内的强化版本共用一次 FP 或 HP 抽取。
         /// </summary>
         private int RandomizeAshCosts(ParamRef goods, Random rng)
         {
-            if (!goods.Has("goodsUseAnim") || !goods.Has("consumeMP") || !goods.Has("consumeHP"))
-                return 0;
-
             List<PARAM.Row> ashRows = goods.Param.Rows
-                .Where(r => r.ID > 0 && goods.GetInt(r, "goodsUseAnim") == 34)
+                .Where(r => r.ID > 0 && goods.GetInt(r, "goodsUseAnim") == 34 &&
+                    goods.GetInt(r, "goodsType") is 7 or 8)
                 .OrderBy(r => r.ID)
                 .ToList();
             if (ashRows.Count == 0) return 0;
 
-            var byId = new Dictionary<int, PARAM.Row>();
-            foreach (PARAM.Row r in ashRows) byId[r.ID] = r;
-
-            foreach (PARAM.Row r in ashRows)
+            int touched = 0;
+            foreach (var family in ashRows.GroupBy(r => r.ID / 100))
             {
-                goods.SetInt(r, "consumeHP", 0);
-                goods.SetInt(r, "consumeMP", 0);
-            }
-
-            foreach (PARAM.Row r in ashRows)
-            {
-                if (r.ID % 100 != 0) continue;
-                if (rng.Next(1, 100) <= _s.HpCostChance && _s.HpCostMax > 0)
-                    goods.SetInt(r, "consumeHP", rng.Next(_s.HpCostMin, Math.Max(_s.HpCostMin + 1, _s.HpCostMax)));
-                else
-                    goods.SetInt(r, "consumeMP", rng.Next(_s.FpCostMin, Math.Max(_s.FpCostMin + 1, _s.FpCostMax)));
-            }
-
-            foreach (PARAM.Row r in ashRows)
-            {
-                if (r.ID % 100 == 0) continue;
-                if (byId.TryGetValue(r.ID - 1, out PARAM.Row prev))
+                bool useHp = Roll(rng, _s.HpCostChance) && _s.HpCostMax > 0;
+                int hp = useHp ? rng.Next(_s.HpCostMin, _s.HpCostMax) : -1;
+                int fp = useHp ? 0 : rng.Next(_s.FpCostMin, _s.FpCostMax);
+                foreach (PARAM.Row row in family)
                 {
-                    goods.SetInt(r, "consumeHP", goods.GetInt(prev, "consumeHP"));
-                    goods.SetInt(r, "consumeMP", goods.GetInt(prev, "consumeMP"));
+                    if (goods.GetInt(row, "consumeHP") == hp && goods.GetInt(row, "consumeMP") == fp) continue;
+                    goods.SetInt(row, "consumeHP", hp);
+                    goods.SetInt(row, "consumeMP", fp);
+                    touched++;
                 }
             }
 
-            return ashRows.Count;
+            return touched;
         }
     }
 
     /// <summary>
     /// 召唤物数值调整（完整/温和两种模式共用）。
-    /// 血量/伤害倍率以「加法」形式落在 SpEffect 290000-290010 上——这是游戏里
-    /// 骨灰随强化等级成长所用的效果系列，与原版 Summon Randomizer 的做法一致，
-    /// 因此倍率会和强化加成叠加，而不是互相覆盖。
+    /// 血量和伤害倍率加到骨灰当前引用的强化效果上，保留原有强化曲线。
     /// </summary>
     internal static class SummonTuner
     {
-        public static int ApplyRateDeltas(PARAM sp, double hpMult, double dmgMult, Action<string> log)
+        public static int ApplyRateDeltas(PARAM buddy, PARAM sp, double hpMult, double dmgMult, Action<string> log)
         {
             var fields = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < sp.AppliedParamdef.Fields.Count; i++)
@@ -697,34 +636,48 @@ namespace ErringulatorCN.Core
                 "fireAttackPowerRate", "thunderAttackPowerRate", "darkAttackPowerRate",
             };
 
+            foreach (string field in rateFields.Append("maxHpRate"))
+                if (!fields.ContainsKey(field))
+                    throw new System.IO.InvalidDataException($"SpEffectParam 缺少召唤倍率字段：{field}");
+
             double hpDelta = hpMult - 1.0;
             double dmgDelta = dmgMult - 1.0;
             int touched = 0;
 
-            for (int n = 0; n <= 10; n++)
+            var ids = new HashSet<int>();
+            foreach (PARAM.Row summon in buddy.Rows.Where(r => r.ID > 0))
             {
-                PARAM.Row row = sp.Rows.Find(r => r.ID == 290000 + n);
-                if (row == null) continue;
-
-                if (fields.TryGetValue("maxHpRate", out int hpIdx) && Math.Abs(hpDelta) > 0.0001)
+                for (int level = 0; level <= 10; level++)
                 {
+                    int id = Convert.ToInt32(summon["dopingSpEffect_lv" + level].Value);
+                    if (id > 0) ids.Add(id);
+                }
+            }
+
+            foreach (PARAM.Row row in sp.Rows)
+            {
+                if (!ids.Contains(row.ID)) continue;
+
+                if (Math.Abs(hpDelta) > 0.0001)
+                {
+                    int hpIdx = fields["maxHpRate"];
                     double cur = SafeToDouble(row.Cells[hpIdx].Value);
-                    row.Cells[hpIdx].Value = (float)(cur + hpDelta);
+                    row.Cells[hpIdx].Value = (float)Math.Max(0.01, cur + hpDelta);
                 }
                 if (Math.Abs(dmgDelta) > 0.0001)
                 {
                     foreach (string f in rateFields)
                     {
-                        if (!fields.TryGetValue(f, out int idx)) continue;
+                        int idx = fields[f];
                         double cur = SafeToDouble(row.Cells[idx].Value);
-                        row.Cells[idx].Value = (float)(cur + dmgDelta);
+                        row.Cells[idx].Value = (float)Math.Max(0.01, cur + dmgDelta);
                     }
                 }
                 touched++;
             }
 
-            log?.Invoke($"召唤物倍率：已调整 SpEffect 290000-2900{touched - 1:00} 共 {touched} 个" +
-                        $"（血量 +{hpDelta * 100:0.##}%，攻击 +{dmgDelta * 100:0.##}%）。");
+            log?.Invoke($"召唤物倍率：已调整 {touched} 个骨灰强化效果" +
+                        $"（血量 {hpDelta * 100:+0.##;-0.##;0}%，攻击 {dmgDelta * 100:+0.##;-0.##;0}%）。");
             return touched;
         }
 
@@ -742,7 +695,8 @@ namespace ErringulatorCN.Core
                 if (!ids.Contains(row.ID)) continue;
                 double cur = SafeToDouble(row.Cells[idxMp].Value);
                 if (cur <= 0) continue;
-                double next = Math.Max(1, Math.Min(4000000000.0, Math.Round(cur * fpMult)));
+                double next = Math.Clamp(Math.Round(cur * fpMult), 1, uint.MaxValue);
+                if (next == cur) continue;
                 try
                 {
                     row.Cells[idxMp].Value = Convert.ChangeType(next, row.Cells[idxMp].Value.GetType(), CultureInfo.InvariantCulture);
@@ -756,19 +710,14 @@ namespace ErringulatorCN.Core
         /// <summary>温和模式：把 FP 倍率施加到 BuddyParam 引用到的 NPC 上。</summary>
         public static int ApplyMpToReferenced(PARAM buddy, PARAM npc, double fpMult)
         {
-            int idxBuddy = -1;
-            for (int i = 0; i < buddy.AppliedParamdef.Fields.Count; i++)
-                if (buddy.AppliedParamdef.Fields[i].InternalName == "npcParamId") { idxBuddy = i; break; }
-            if (idxBuddy < 0) return 0;
-
             var ids = new HashSet<int>();
-            foreach (PARAM.Row row in buddy.Rows)
+            foreach (PARAM.Row row in buddy.Rows.Where(r => r.ID > 0))
             {
-                if (row.ID <= 0) continue;
-                long v = SafeToLong(row.Cells[idxBuddy].Value);
-                if (v > 0 && v < 900000000) ids.Add((int)v);
+                ids.Add(Convert.ToInt32(row["npcParamId"].Value));
+                ids.Add(Convert.ToInt32(row["npcParamId_ridden"].Value));
             }
-            return ApplyMpMultiplier(npc, ids, fpMult);
+            return ApplyMpMultiplier(npc, npc.Rows.Where(r => ids.Contains(r.ID) &&
+                Convert.ToInt32(r["teamType"].Value) == 47).Select(r => r.ID), fpMult);
         }
 
         private static long SafeToLong(object v)

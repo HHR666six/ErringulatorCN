@@ -66,7 +66,7 @@ namespace ErringulatorCN.Cli
     --summon-variant N      变体复用几率 %（默认 20）
     --buddy-reuse           允许骨灰重复
     --allow-large-multi     允许大体积多召
-    --summon-hp X           血量倍率（默认 2.0，加法落在 SpEffect 290000）
+    --summon-hp X           血量倍率（默认 2.0，叠加到召唤条目引用的强化效果）
     --summon-dmg X          伤害倍率（默认 3.0）
     --summon-fp X           FP 倍率（默认 1.0）
     --no-summon-mult        不应用倍率
@@ -74,13 +74,15 @@ namespace ErringulatorCN.Cli
     --talks                 启用 NPC 对话随机（成组交换台词与语音）
     --talks-legacy          启用 1.6 版的整套 NPC 对话错位
     --weapon-motion         启用武器动作模组随机（用别的武器动画）
-    --attack-elements       装备效果的子项：攻击元素错位（魔/火/雷/暗行内换位 + SFX 变体）
+    --attack-elements       装备效果的子项：攻击元素错位（攻击判定的魔/火/雷/圣伤害槽换位）
                             需同时开启装备效果（默认开启；用 --no-equip 会使其自动跳过）
     --enemy-resist          启用敌人伤害抗性随机（异常状态抗性 + 元素减伤同类换主）
     --resist-boss           敌人抗性随机也包含 Boss 类敌人（默认仅非 Boss）
+    --resist-boss-only      敌人抗性随机只包含 Boss
     --resist-nonboss-only   敌人抗性随机仅限非 Boss（默认行为，可省略）
-    --enemy-toughness       启用敌人韧性随机（NpcParam 韧性档位索引成对错位）
+    --enemy-toughness       启用敌人韧性随机（韧性与架势耐久及恢复字段换位）
     --toughness-boss        敌人韧性随机也包含 Boss 类敌人（默认仅非 Boss）
+    --toughness-boss-only   敌人韧性随机只包含 Boss
     --toughness-nonboss-only 敌人韧性随机仅限非 Boss（默认行为，可省略）
     --summon-fplo N / --summon-fphi N    骨灰 FP 消耗范围（默认 30..60）
     --summon-hpchance N     骨灰改用 HP 消耗的几率 %（默认 10）
@@ -159,7 +161,7 @@ namespace ErringulatorCN.Cli
             string reg = Path.Combine(input, "regulation.bin");
             Console.WriteLine($"读取：{reg}");
             BND4 bnd = SFUtil.DecryptERRegulation(reg);
-            Console.WriteLine($"参数文件 {bnd.Files.Count} 个，压缩方式 {bnd.Compression}");
+            Console.WriteLine($"regulation 校准编号 {bnd.Version}，参数文件 {bnd.Files.Count} 个，压缩方式 {bnd.Compression}");
 
             var defs = EffectRandomizer.ResolveParamdefDir(Val(o, "defs"));
             var paramdefs = Directory.GetFiles(defs, "*.xml")
@@ -318,14 +320,12 @@ namespace ErringulatorCN.Cli
                 RandomizeAttackElements = Flag(o, "attack-elements"),
                 RandomizeEnemyResist = Flag(o, "enemy-resist"),
                 RandomizeEnemyToughness = Flag(o, "enemy-toughness"),
-                EnemyToughnessScope = (Flag(o, "toughness-nonboss-only") && !Flag(o, "toughness-boss")
-                        ? EnemyToughnessScope.NonBoss
-                        : Flag(o, "toughness-boss") ? (EnemyToughnessScope.NonBoss | EnemyToughnessScope.Boss)
-                        : EnemyToughnessScope.NonBoss),
-                EnemyResistScope = (Flag(o, "resist-nonboss-only") && !Flag(o, "resist-boss")
-                        ? EnemyResistScope.NonBoss
-                        : Flag(o, "resist-boss") ? (EnemyResistScope.NonBoss | EnemyResistScope.Boss)
-                        : EnemyResistScope.NonBoss),
+                EnemyToughnessScope = Flag(o, "toughness-boss-only") ? EnemyToughnessScope.Boss :
+                    Flag(o, "toughness-boss") ? EnemyToughnessScope.NonBoss | EnemyToughnessScope.Boss :
+                    EnemyToughnessScope.NonBoss,
+                EnemyResistScope = Flag(o, "resist-boss-only") ? EnemyResistScope.Boss :
+                    Flag(o, "resist-boss") ? EnemyResistScope.NonBoss | EnemyResistScope.Boss :
+                    EnemyResistScope.NonBoss,
                 IncludeNpcSpells = Flag(o, "npc-spells"),
                 RandomizeCost = !Flag(o, "no-cost"),
                 GoodsConservativeMode = !Flag(o, "goods-all"),
@@ -333,8 +333,10 @@ namespace ErringulatorCN.Cli
                 LoadBackup = Flag(o, "load-backup"),
             };
 
-            if (settings.InputDir.Equals(settings.OutputDir, StringComparison.OrdinalIgnoreCase))
-                Console.WriteLine("注意：输出目录与输入目录相同，将就地覆盖（已自动备份原文件）。");
+            if (Path.GetFullPath(settings.InputDir).TrimEnd(Path.DirectorySeparatorChar).Equals(
+                Path.GetFullPath(settings.OutputDir ?? settings.InputDir).TrimEnd(Path.DirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase))
+                Console.WriteLine(settings.BackupExisting ? "输出将就地写回，并保留原文件备份。" : "输出将就地写回。");
 
             var sw = Stopwatch.StartNew();
             var randomizer = new EffectRandomizer(settings, m => Console.WriteLine("  " + m));
@@ -344,6 +346,7 @@ namespace ErringulatorCN.Cli
             Console.WriteLine("========== 随机化结果 ==========");
             Console.WriteLine($"种子        ：{report.Seed}");
             Console.WriteLine($"错位方式    ：{report.Mode}");
+            Console.WriteLine($"校准编号    ：{report.RegulationVersion}");
             Console.WriteLine($"输入        ：{report.InputPath}");
             Console.WriteLine($"输出        ：{report.OutputPath}");
             Console.WriteLine($"备份        ：{report.BackupPath ?? "（无）"}");

@@ -5,9 +5,6 @@
 //      在 A / B 之间作为多重集完全相等（只换槽位，不改总规模）
 //   3) 池外行零改动：四槽皆 0 的行，8 个目标字段必须逐位相同
 //   4) 非目标字段零改动：除目标字段外，任何字段都不得变化（含 atkPhys）
-//   5) 1.3.1 起 spAttributeVariationValue（SFX 变体值）也是目标字段：
-//      它在「带值的行」之间整体置换，因此按「带值行多重集守恒 +
-//      零值行零改动」验证（单字段无法行内旋转）。
 using System.IO;
 using SoulsFormats;
 
@@ -37,8 +34,7 @@ var B = LoadAll(bPath, defs);
 
 string[] dmg = { "atkMag", "atkFire", "atkThun", "atkDark" };
 string[] corr = { "atkMagCorrection", "atkFireCorrection", "atkThunCorrection", "atkDarkCorrection" };
-string variationField = "spAttributeVariationValue";
-var targets = new HashSet<string>(dmg.Concat(corr).Append(variationField), StringComparer.Ordinal);
+var targets = new HashSet<string>(dmg.Concat(corr), StringComparer.Ordinal);
 
 int problems = 0;
 
@@ -52,12 +48,6 @@ static bool CellEquals(object a, object b)
         return true;
     }
     return a.Equals(b);
-}
-
-/// <summary>安全读 double（字段缺失或类型异常时返回 NaN）。</summary>
-static double SafeD(PARAM.Row r, string f)
-{
-    try { return Convert.ToDouble(r[f].Value); } catch { return double.NaN; }
 }
 
 foreach (string tbl in new[] { "AtkParam_Pc", "AtkParam_Npc" })
@@ -116,9 +106,8 @@ foreach (string tbl in new[] { "AtkParam_Pc", "AtkParam_Npc" })
         }
         var da = Grab(ra, dmg); var db = Grab(rb, dmg);
         var ca = Grab(ra, corr); var cb = Grab(rb, corr);
-        bool okD = da.OrderBy(x => x).SequenceEqual(db.OrderBy(x => x));
-        bool okC = ca.OrderBy(x => x).SequenceEqual(cb.OrderBy(x => x));
-        if (!okD || !okC)
+        bool samePairs = da.Zip(ca).Order().SequenceEqual(db.Zip(cb).Order());
+        if (!samePairs)
         {
             if (badMultiset < 5)
                 Console.WriteLine($"  ✗ 行 {ra.ID} 多重集不守恒：dmg[{string.Join(",", da)}] → [{string.Join(",", db)}]");
@@ -141,40 +130,7 @@ foreach (string tbl in new[] { "AtkParam_Pc", "AtkParam_Npc" })
     Console.WriteLine($"  多重集不守恒：{badMultiset}，池外行被改动：{badOutOfPool}，非目标字段被改动：{badOther}");
     if (badMultiset > 0 || badOutOfPool > 0 || badOther > 0) problems++;
 
-    // 1.3.1：SFX 变体值在「带值行」之间整体置换 —— 带值行多重集守恒 + 零值行零改动
-    var vA = new List<double>(); var vB = new List<double>();
-    int varZeroChanged = 0, varRowsMoved = 0;
-    foreach (var kv in byA)
-    {
-        if (!byB.TryGetValue(kv.Key, out PARAM.Row rb)) continue;
-        double a = SafeD(kv.Value, variationField), b = SafeD(rb, variationField);
-        if (double.IsNaN(a) || double.IsNaN(b)) continue;
-        if (a == 0.0)
-        {
-            if (b != 0.0) varZeroChanged++;
-            continue;
-        }
-        if (a != b) varRowsMoved++;
-        vA.Add(a); vB.Add(b);
-    }
-    bool varOk = vA.OrderBy(x => x).SequenceEqual(vB.OrderBy(x => x));
-    Console.WriteLine($"  SFX 变体 {variationField}：带值行 {vA.Count}，多重集守恒={varOk}，"
-        + $"置换行数={varRowsMoved}，零值行被改动={varZeroChanged}");
-    if (!varOk || varZeroChanged > 0) problems++;
-
-    // atkPhys 全表零改动（额外强调）
-    int physChanged = 0;
-    foreach (var kv in byA)
-    {
-        if (!byB.TryGetValue(kv.Key, out PARAM.Row rb)) continue;
-        if (!Equals(kv.Value["atkPhys"].Value, rb["atkPhys"].Value)) physChanged++;
-    }
-    Console.WriteLine($"  行数/多重集/池外/非目标字段：rows {pa.Rows.Count}=?{pb.Rows.Count}, "
-        + $"multiset_bad={badMultiset}, out_of_pool_bad={badOutOfPool}, non_target_bad={badOther}, "
-        + $"variation_bad={(varOk && varZeroChanged == 0 ? 0 : 1)}, "
-        + $"phys_changed={physChanged}, in_pool_changed={movedOnly}");
-
-    if (badMultiset > 0 || badOutOfPool > 0 || badOther > 0 || physChanged > 0) problems++;
+    if (movedOnly == 0) problems++;
 }
 
 Console.WriteLine(problems == 0

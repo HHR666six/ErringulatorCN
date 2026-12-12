@@ -1,10 +1,10 @@
 # ErringulatorCN — 艾尔登法环效果随机化器（中文版）
 
-为《艾尔登法环》**1.16.x**（含《黄金树之影》DLC）制作的效果错位随机化工具，
+为《艾尔登法环》（含《黄金树之影》DLC）制作的效果错位随机化工具，
 简体中文界面。它以「以撒的结合 · 错误道具」式错位为核心，并完整移植了
 Elden Ring Summon Randomizer v1.0.8 的召唤物随机化。
 
-> 当前版本 **1.7.0**。程序标题栏与运行日志会显示版本号。
+> 当前版本 **1.8.0**，已用 Steam 校准 **1.17.3（11730034）** 完成参数读写与随机化回归。
 
 ## 下载（开箱即用）
 
@@ -26,20 +26,13 @@ Elden Ring Summon Randomizer v1.0.8 的召唤物随机化。
 * **魔法 / 祷告**：交换 behaviorId、spEffectCategory、refId1~10 等效果链
 * **战灰**：交换动作类型与速度类型；可选**解除武器类型限制**
   （等价于 Unlocked Ashes of War，实测 canMountWep 全部置 1）
-* **道具**：交换使用效果（保守筛选，圣杯瓶/灵马哨笛/望远镜等受保护；
-  **追忆类道具**——接肢的追忆、死龙的追忆等全部 25 件——同样参与随机）
-* **护符 / 武器**：交换附带的特殊效果 ID
+* **道具**：交换使用效果。宽松池包含追忆，两种模式都保护关键道具
+* **护符 / 武器**：交换单效果护符的效果及武器附加效果组，保留复合护符的组合
 * **NPC 对话**：按口型起始设置与女性语音可用性分池，成组交换台词和语音。保留旧版模式以复现 1.6 版的对话随机
-* **武器动作模组**：用别的武器的攻击动画（wepmotionCategory 成套错位）
-* **攻击元素错位**（装备效果的子项）：攻击判定层的魔/火/雷/暗四元素槽
-  连同修正一起换位——刀砍出火、法术劈出雷；命中特效的视觉变体随之变化，
-  而判定、动作、音效均不变
-* **敌人韧性随机**（1.6.0）：NpcParam.toughness 是 ToughnessParam 的行索引，
-  在同池敌人内成对错位「韧性档位 + 回复补正」——原本一碰就失衡的杂兵可能扛住一击，
-  高韧性 BOSS 可能变得容易失衡；范围可选**非Boss类**与**Boss类**（两池独立）
-* **敌人伤害抗性随机**：敌人的异常状态抗性（毒/出血/冻伤/咒/疫病/睡眠/发狂）
-  与元素减伤率互为换主——怕毒的敌人可能不再怕毒，弱火的 BOSS 可能变成弱雷；
-  范围可选**非Boss类**与**Boss类**（两池独立，BOSS 只与 BOSS 互换）
+* **武器动作模组**：成组交换近战武器的动作与行为变体
+* **攻击元素错位**（装备效果的子项）：交换攻击判定层的魔力、火焰、雷电和圣属性伤害槽及对应补正
+* **敌人韧性随机**：按 Boss 和非 Boss 分池交换韧性、架势耐久及各自的恢复参数
+* **敌人伤害抗性随机**：按 Boss 和非 Boss 分池交换常态物理、元素伤害倍率及可置换的异常状态抗性
 
 ### 召唤物随机化（完整移植 Summon Randomizer v1.0.8）
 骨灰不再召唤固定敌人，而是按设置随机召唤：
@@ -48,8 +41,7 @@ Elden Ring Summon Randomizer v1.0.8 的召唤物随机化。
 * **驯服克隆**：敌人生成为友方（teamType=47、无掉落、合法碰撞体）
 * **仿身泪滴特例**（多召出玩家分身）、骑乘形态清理
 * **骨灰召唤消耗重掷**（FP / HP 范围）
-* **强化倍率**：血量/伤害以加法落在 SpEffect 290000-290010
-  （与骨灰强化等级叠加）
+* **强化倍率**：血量和伤害按骨灰实际引用的强化曲线调整
 * **六套预设**（欢乐/合理/混沌/家族/游乐场/均衡，与原版数值一致）
 * **设置串互通**：可直接粘贴原版 Summon Randomizer 的 Settings Preset
 
@@ -66,29 +58,27 @@ Elden Ring Summon Randomizer v1.0.8 的召唤物随机化。
 
 详细说明见 **[使用说明.txt](使用说明.txt)**。要点：
 
-1. 游戏版本 1.16.x；本工具只修改 `regulation.bin`，不碰存档与游戏本体
+1. 工具读写 `regulation.bin`，已验证 Steam 校准 1.17.3（11730034）
 2. 选择游戏目录与输出目录（建议先用 Mod Engine 2 加载，或就地覆盖并保留备份）
 3. 勾选要随机化的内容 → 开始随机化→ 重启游戏
-4. **相同种子 + 相同设置 + 相同原始文件 = 完全相同的结果**（已逐表验证）
+4. 同一工具版本使用相同种子、设置和输入文件时，生成的参数内容可复现
 
 与其它随机化 mod 的配合顺序（如 Elden Ring Randomizer，Nexus 428）
 见使用说明第七节。
 
 ## 构建
 
-需要 **.NET 8 SDK**（Windows）。
+在 Windows 上安装 **.NET 8 SDK**，从仓库根目录运行。
 
 ```bat
 :: 图形界面（自包含单文件）
-cd src\ErringulatorCN.App
-dotnet publish -c Release -r win-x64 --self-contained true ^
+dotnet publish src\ErringulatorCN.App -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true ^
-  -p:IncludeNativeLibrariesForSelfExtract=true -o ..\..\publish
+  -p:IncludeNativeLibrariesForSelfExtract=true -o _publish
 
 :: 命令行工具
-cd src\ErringulatorCN.Cli
-dotnet publish -c Release -r win-x64 --self-contained true ^
-  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o ..\..\publish_cli
+dotnet publish src\ErringulatorCN.Cli -c Release -r win-x64 --self-contained true ^
+  -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o _publish_cli
 ```
 
 参数表定义（`paramdefs`，194 个 XML）随 App 工程自动复制到输出目录。
@@ -108,7 +98,15 @@ src/
 
 ## 稳定性与验证
 
-按功能分为三套自动化回归，全部在 1.4.1 通过：
+用本机 Steam 安装文件复跑 1.8.0 参数回归。在仓库根目录执行以下命令，将 `Game` 路径替换为本机游戏目录。
+
+```bat
+dotnet run --project src/tools/VerifyCurrent -c Release -- "D:\SteamLibrary\steamapps\common\ELDEN RING\Game" src/ErringulatorCN.App/paramdefs
+```
+
+覆盖随机化选项、固定种子、关键道具保护、Boss 分池和多召上限等。逐项结果见 [源码说明](src/README-源码说明.txt)。实际战斗中的专属战技、武器动作和召唤 AI 需要进游戏抽测。
+
+早期版本的本地回归脚本如下。
 
 | 套件 | 覆盖 |
 | --- | --- |

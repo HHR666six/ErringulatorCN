@@ -1,8 +1,12 @@
 开发期辅助工具（不随发布物分发）
 ====================================================
 
-这三个小工具用于开发与排障，需要 .NET 8 SDK 才能构建（dotnet run / build）。
+这些工具用于开发与排障，需要 .NET 8 SDK 才能构建（dotnet run / build）。
 它们直接引用 Core 工程，分析《艾尔登法环》的 regulation.bin：
+
+  VerifyCurrent
+      用 Steam 安装文件复测随机化选项、兼容性和关键道具保护。
+      用法：VerifyCurrent <包含 regulation.bin 的 Game 目录> <paramdefs 目录>
 
   InspectRegulation
       考察某个 regulation.bin 与 Summon Randomizer 算法所需字段/ID 的兼容性。

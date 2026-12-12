@@ -51,12 +51,9 @@ namespace ErringulatorCN.Core
 
             /// <summary>行的筛选条件。</summary>
             public Func<PARAM.Row, bool> RowFilter = _ => true;
+            public Func<PARAM.Row, long> PoolKey = _ => 0;
 
-            /// <summary>各自独立错位的字段（每个字段单独置换）。</summary>
-            public string[] LooseFields = Array.Empty<string>();
-
-            /// <summary>整体错位的效果组：组内字段同步搬家，保证引用关系不被打断。</summary>
-            public string[][] EffectGroups = Array.Empty<string[]>();
+            public string[] Fields = Array.Empty<string>();
         }
 
         // ---- 魔法 / 祷告：行为与特效链 ----
@@ -98,6 +95,7 @@ namespace ErringulatorCN.Core
         private static readonly string[] AshBehaviorGroup =
         {
             "swordArtsType", "swordArtsTypeNew", "artsSpeedType", "refStatus",
+            "isRefRightArts", "isGrayoutLeftHand", "isGrayoutRightHand", "isGrayoutBothHand",
         };
 
         private static readonly string[] AshCostFields =
@@ -125,18 +123,12 @@ namespace ErringulatorCN.Core
         };
 
         // ---- 护符 ----
-        private static readonly string[] AccessoryEffectGroup =
-        {
-            "refId", "refCategory", "spEffectCategory", "behaviorId",
-            "residentSpEffectId1", "residentSpEffectId2", "residentSpEffectId3", "residentSpEffectId4",
-        };
-
         // ---- 武器 ----
         private static readonly string[] WeaponEffectGroup =
         {
             "residentSpEffectId", "residentSpEffectId1", "residentSpEffectId2",
             "spEffectBehaviorId0", "spEffectBehaviorId1", "spEffectBehaviorId2",
-            "behaviorVariationId", "absorpParamId", "attackElementCorrectId",
+            "attackElementCorrectId",
             "spAttribute", "spAtkcategory", "spAttributeVariationValue",
         };
 
@@ -146,7 +138,7 @@ namespace ErringulatorCN.Core
         // 三者必须一起搬家，否则"用着 A 的挥砍、判定却是 B 的连段"会彻底失灵。
         private static readonly string[] WeaponMotionGroup =
         {
-            "wepmotionCategory", "wepmotionOneHandId", "wepmotionBothHandId",
+            "wepmotionCategory", "wepmotionOneHandId", "wepmotionBothHandId", "behaviorVariationId",
         };
 
         // ---- NPC 对话：整条对白内容整体搬家（说别人的话，动作/口型配套）----
@@ -254,7 +246,7 @@ namespace ErringulatorCN.Core
         }
 
         /// <summary>
-        /// 对话数据体检：输入文件的「说话动作配对」若与 1.16 原版不一致，说明
+        /// 对话数据体检：输入文件的「说话动作配对」若与已验证的原版样本不一致，说明
         /// 它多半曾被本工具旧版本（1.2.2/1.2.3）搬乱过——那种损坏不会随重新
         /// 生成自动复原，部分 NPC（如商人）对话会仍然飞速掠过，此处提醒用户。
         /// 注：其它工具（mod 等）对 TalkParam 的正常修改通常不会改变该指纹；
@@ -265,7 +257,7 @@ namespace ErringulatorCN.Core
             string fp = ComputeTalkAnimFingerprint(talk);
             if (fp == VanillaTalkAnimFingerprint)
             {
-                Log("对话数据体检：说话动作配对与 1.16 原版一致。");
+                Log("对话数据体检：说话动作配对与已验证的原版样本一致。");
                 return;
             }
 
@@ -325,58 +317,51 @@ namespace ErringulatorCN.Core
             return type == 0 || type == 3;
         }
 
+        private static bool IsMeleeWeapon(PARAM.Row row) =>
+            GoodsInt(row, "wepmotionCategory") > 0 &&
+            GoodsInt(row, "wepType") is (> 0 and < 50) or (>= 89 and <= 95) &&
+            GoodsInt(row, "enableMagic") == 0 && GoodsInt(row, "enableSorcery") == 0 &&
+            GoodsInt(row, "enableMiracle") == 0;
+
         private List<TargetSpec> BuildTargets()
         {
             var list = new List<TargetSpec>();
             if (_settings.RandomizeMagic)
             {
-                var groups = new List<string[]> { MagicBehaviorGroup };
-                var loose = new List<string>(MagicSfxFields);
-                if (_settings.RandomizeCost) loose.AddRange(MagicCostFields);
+                var fields = MagicBehaviorGroup.Concat(MagicVariantGroup).Concat(MagicSfxFields);
+                if (_settings.RandomizeCost) fields = fields.Concat(MagicCostFields);
 
                 list.Add(new TargetSpec
                 {
                     ParamName = "Magic",
                     Description = "魔法与祷告",
                     RowFilter = r => _settings.IncludeNpcSpells || r.ID < 53000,
-                    LooseFields = loose.ToArray(),
-                    EffectGroups = groups.ToArray(),
-                });
-                // 变体效果组：替换魔法/替换状态（与主行为组分开，避免引用断裂）
-                list.Add(new TargetSpec
-                {
-                    ParamName = "Magic",
-                    Description = "魔法变体效果",
-                    RowFilter = r => _settings.IncludeNpcSpells || r.ID < 53000,
-                    EffectGroups = new[] { MagicVariantGroup },
+                    Fields = fields.ToArray(),
                 });
             }
 
             if (_settings.RandomizeAshOfWar)
             {
-                var loose = new List<string>();
-                if (_settings.RandomizeCost) loose.AddRange(AshCostFields);
+                var fields = _settings.RandomizeCost ? AshBehaviorGroup.Concat(AshCostFields).ToArray() : AshBehaviorGroup;
                 list.Add(new TargetSpec
                 {
                     ParamName = "SwordArtsParam",
                     Description = "战灰",
-                    EffectGroups = new[] { AshBehaviorGroup },
-                    LooseFields = loose.ToArray(),
+                    Fields = fields,
                 });
             }
 
             if (_settings.RandomizeGoods)
             {
-                var loose = new List<string>(GoodsSfxFields);
-                if (_settings.RandomizeCost) loose.AddRange(GoodsCostFields);
+                var fields = GoodsEffectGroup.Concat(GoodsSfxFields);
+                if (_settings.RandomizeCost) fields = fields.Concat(GoodsCostFields);
                 bool conservative = _settings.GoodsConservativeMode;
                 list.Add(new TargetSpec
                 {
                     ParamName = "EquipParamGoods",
-                    Description = conservative ? "道具（仅可直接使用且带效果）" : "道具（全部 goodsType=0）",
+                    Description = conservative ? "道具（仅可直接使用且带效果）" : "道具（常规道具与追忆）",
                     RowFilter = conservative ? (Func<PARAM.Row, bool>)IsGoodsEligible : IsGoodsAnyType0,
-                    EffectGroups = new[] { GoodsEffectGroup },
-                    LooseFields = loose.ToArray(),
+                    Fields = fields.ToArray(),
                 });
             }
 
@@ -384,15 +369,10 @@ namespace ErringulatorCN.Core
             {
                 list.Add(new TargetSpec
                 {
-                    ParamName = "EquipParamAccessory",
-                    Description = "护符效果",
-                    EffectGroups = new[] { AccessoryEffectGroup },
-                });
-                list.Add(new TargetSpec
-                {
                     ParamName = "EquipParamWeapon",
                     Description = "武器效果",
-                    EffectGroups = new[] { WeaponEffectGroup },
+                    RowFilter = r => GoodsInt(r, "wepType") > 0,
+                    Fields = WeaponEffectGroup,
                 });
             }
 
@@ -403,8 +383,9 @@ namespace ErringulatorCN.Core
                 {
                     ParamName = "EquipParamWeapon",
                     Description = "武器动作模组（用别的武器动画）",
-                    RowFilter = r => GoodsInt(r, "wepmotionCategory") > 0,
-                    EffectGroups = new[] { WeaponMotionGroup },
+                    RowFilter = IsMeleeWeapon,
+                    PoolKey = r => GoodsInt(r, "isDualBlade"),
+                    Fields = WeaponMotionGroup,
                 });
             }
 
@@ -418,7 +399,7 @@ namespace ErringulatorCN.Core
                     ParamName = "TalkParam",
                     Description = "NPC 对话（说别人的台词）",
                     RowFilter = r => GoodsInt(r, "msgId") > 0,
-                    EffectGroups = new[] { TalkContentGroup },
+                    Fields = TalkContentGroup,
                 });
             }
 
@@ -453,8 +434,7 @@ namespace ErringulatorCN.Core
             Directory.CreateDirectory(outputDir);
             string outputPath = Path.Combine(outputDir, "regulation.bin");
 
-            // ---- 备份（必须在读取之前完成）----
-            // 统一约定：备份就是 regulation.bin.bak，永远指向"未被本工具改过的原始文件"。
+            // 首次覆盖前保留当时的输出文件，支持原地生成与独立输出目录。
             string bakPath = BackupPathFor(outputPath);
             if (_settings.BackupExisting && File.Exists(outputPath))
             {
@@ -481,38 +461,27 @@ namespace ErringulatorCN.Core
                 report.BackupPath = bakPath;
             }
 
-            // ---- 确定随机化来源 ----
-            // 默认：永远使用「输入目录当前的 regulation.bin」作为来源。
-            // 这样换了种子就一定换结果，也不会莫名其妙地反复套用同一份旧数据。
-            // 只有用户显式开启 LoadBackup 时，才改为从备份重算。
-            string inputPath = Path.Combine(_settings.InputDir, "regulation.bin");
+            // 默认读取当前输入，显式指定时读取输入目录的备份。
+            string sourcePath = Path.Combine(_settings.InputDir, "regulation.bin");
+            string inputPath = sourcePath;
+            string sourceBackup = BackupPathFor(sourcePath);
             report.Source = "输入目录当前文件";
 
-            if (_settings.LoadBackup && File.Exists(bakPath))
+            if (_settings.LoadBackup && File.Exists(sourceBackup))
             {
-                inputPath = bakPath;
+                inputPath = sourceBackup;
                 report.Source = "备份文件（用户选择从备份重算）";
                 Log($"按设置从备份重算：{inputPath}");
             }
             else
             {
                 Log($"随机化来源：{inputPath}" +
-                    (File.Exists(bakPath) ? $"（同目录存在备份 {Path.GetFileName(bakPath)}，本次未使用）" : ""));
+                    (File.Exists(sourceBackup) ? $"（输入目录存在备份 {Path.GetFileName(sourceBackup)}，本次未使用）" : ""));
             }
 
-            // 提示：来源若看起来已被本工具改过，提醒用户先还原
-            if (File.Exists(bakPath) && !_settings.LoadBackup)
-            {
-                try
-                {
-                    long cur = new FileInfo(inputPath).Length;
-                    long bak = new FileInfo(bakPath).Length;
-                    if (cur != bak)
-                        Log("提示：来源文件与备份大小不同，说明它可能已经被随机化过。" +
-                            "若想从干净的原版重新开始，请先点「恢复备份」。");
-                }
-                catch { /* 忽略 */ }
-            }
+            if (File.Exists(sourceBackup) && inputPath == sourcePath &&
+                new FileInfo(sourcePath).Length != new FileInfo(sourceBackup).Length)
+                Log("输入文件与输入备份大小不同。恢复同校准版本的备份后，可从原始参数重新计算。");
 
             report.InputPath = inputPath;
             report.OutputPath = outputPath;
@@ -521,8 +490,14 @@ namespace ErringulatorCN.Core
             Report("正在解密 regulation.bin……", 5, 100);
             Log("正在解密并读取 regulation.bin……");
             BND4 regulation = SFUtil.DecryptERRegulation(inputPath);
-            Log($"BND4 载入完成：{regulation.Files.Count} 个参数文件，压缩方式 {regulation.Compression}");
-            byte[] originalGoods = _settings.RandomizeGoods ? SafetyAuditor.FindGoods(regulation) : null;
+            report.RegulationVersion = regulation.Version;
+            if (inputPath != sourcePath && SFUtil.DecryptERRegulation(sourcePath).Version != regulation.Version)
+                throw new InvalidDataException("备份与当前输入的 regulation 校准版本不同。请使用同版本备份。");
+            Log($"regulation 校准编号：{regulation.Version}；参数文件 {regulation.Files.Count} 个，压缩方式 {regulation.Compression}。");
+            bool checkGoods = !_settings.NoOp && (_settings.RandomizeGoods ||
+                (_settings.RandomizeSummons && (_settings.Summons?.Engine ?? SummonEngineMode.Full) == SummonEngineMode.Full &&
+                    (_settings.Summons?.RandomizeAshCosts ?? true)));
+            byte[] originalGoods = checkGoods ? SafetyAuditor.FindGoods(regulation) : null;
 
             var byName = new Dictionary<string, BinderFile>(StringComparer.OrdinalIgnoreCase);
             foreach (BinderFile file in regulation.Files)
@@ -537,14 +512,7 @@ namespace ErringulatorCN.Core
                 Report($"正在随机化：{spec.Description}", 10 + 60 * targetIndex / targets.Count, 100);
                 targetIndex++;
 
-                if (!byName.TryGetValue(spec.ParamName, out BinderFile file))
-                {
-                    report.Warnings.Add($"参数表不存在，已跳过：{spec.ParamName}");
-                    Log($"跳过 {spec.ParamName}（参数表不存在）");
-                    continue;
-                }
-
-                ProcessTarget(file, spec, rng, report);
+                ProcessTarget(RequireFile(byName, spec.ParamName), spec, rng, report);
             }
 
             if (_settings.RandomizeTalks && !_settings.UseLegacyTalkShuffle && !_settings.NoOp)
@@ -571,10 +539,11 @@ namespace ErringulatorCN.Core
                     SummonRunResult sr = engine.Run(regulation, seed);
                     report.Params.AddRange(sr.Reports);
                     report.Warnings.AddRange(sr.Warnings);
-                    if (sr.Skipped) Log("召唤物随机化已跳过（详见警告列表）。");
+                    if (sr.Skipped) throw new InvalidDataException(string.Join("；", sr.Warnings));
                 }
-                else if (byName.TryGetValue("BuddyParam", out BinderFile buddyFile))
+                else
                 {
+                    BinderFile buddyFile = RequireFile(byName, "BuddyParam");
                     Report("正在随机化召唤物（温和：成对错位）……", 70, 100);
                     ParamReport pr = ProcessBuddySummon(buddyFile, rng, report, ss);
                     if (pr != null) report.Params.Add(pr);
@@ -588,67 +557,28 @@ namespace ErringulatorCN.Core
             }
 
             // ---- 附加：解除战灰的武器类型限制（让任何武器都能装任意战灰）----
-            if (_settings.UnlockAshOfWarForAllWeapons && !_settings.NoOp &&
-                byName.TryGetValue("EquipParamGem", out BinderFile gemFile))
+            if (_settings.UnlockAshOfWarForAllWeapons && !_settings.NoOp)
             {
-                ParamReport pr = ProcessGemUnlock(gemFile, report);
+                ParamReport pr = ProcessGemUnlock(RequireFile(byName, "EquipParamGem"), report);
                 if (pr != null) report.Params.Add(pr);
             }
 
             // ---- 附加：武器挂载的战灰错位 ----
-            if (_settings.RandomizeWeaponAshLink && !_settings.NoOp &&
-                byName.TryGetValue("EquipParamWeapon", out BinderFile weaponFile))
+            if (_settings.RandomizeWeaponAshLink && !_settings.NoOp)
             {
-                var spec = new TargetSpec
-                {
-                    ParamName = "EquipParamWeapon",
-                    Description = "武器战灰挂载",
-                    LooseFields = new[] { "swordArtsParamId" },
-                };
-                ProcessTarget(weaponFile, spec, rng, report);
+                ProcessWeaponAshLinks(RequireFile(byName, "EquipParamWeapon"),
+                    RequireFile(byName, "SwordArtsParam"), rng, report);
             }
 
-            // ---- 附加：护符效果（按 ID 约定错位 SpEffect 效果行）----
-            // 护符的真实效果不在 EquipParamAccessory 的字段里，而是由游戏按 ID
-            // 约定查找 SpEffect：SpEffectID = 310000 + (护符ID - 1000) × 10。
-            // 只搬 refId 等字段无法改变游戏内效果，必须错位这些约定效果行本身。
             if (_settings.RandomizeEquipment && !_settings.NoOp)
             {
-                ParamReport pr = ProcessAccessoryEffects(byName, rng, report);
-                if (pr != null) report.Params.Add(pr);
-
-                // ---- 子项：攻击元素错位（装备效果的延伸）----
-                // 父项「武器效果」已在武器层错位元素字段（spAttribute /
-                // spAtkcategory / attackElementCorrectId / spAttributeVariationValue）；
-                // 本子项把元素错位延伸到「攻击判定层」——AtkParam_Pc / AtkParam_Npc
-                // 每行的魔/火/雷/暗伤害槽连同各自攻击修正在行内旋转。
-                // 判定/动画/特效/音效不动，只换实际生效的元素伤害类型。
-                // 与 Elden Ring Randomizer 正交（它从不改攻击参数表）。
+                report.Params.Add(ProcessAccessoryEffects(byName, rng, report));
                 if (_settings.RandomizeAttackElements)
-                {
-                    ParamReport prAtk = ProcessAttackElements(byName, rng, report);
-                    if (prAtk != null) report.Params.Add(prAtk);
-                }
+                    ProcessAttackElements(byName, rng, report);
             }
 
-            // ---- 附加：敌人伤害抗性随机（1.3.1 新增，独立开关 + Boss/非Boss 范围）----
-            // NpcParam 的异常状态抗性（XXGuardResist）与元素减伤
-            //（mag/fire/thun/darkGuardCutRate）在同类字段内行间错位；
-            // Boss 与非 Boss 分池独立置换，互不交叉。
-            if (_settings.RandomizeEnemyResist && !_settings.NoOp)
-            {
-                ParamReport prRes = ProcessEnemyResist(byName, rng, report);
-                if (prRes != null) report.Params.Add(prRes);
-            }
-
-            // ---- 附加：敌人韧性随机（1.6.0 新增，独立开关 + Boss/非Boss 范围）----
-            // NpcParam.toughness 是 ToughnessParam 的行索引（0/20/35 → 补正 0/1.5/3.0），
-            // 在同类敌人池内成对错位「档位索引 + 回复补正」，引用零风险。
-            if (_settings.RandomizeEnemyToughness && !_settings.NoOp)
-            {
-                ParamReport prTgh = ProcessEnemyToughness(byName, rng, report);
-                if (prTgh != null) report.Params.Add(prTgh);
-            }
+            if (!_settings.NoOp && (_settings.RandomizeEnemyResist || _settings.RandomizeEnemyToughness))
+                ProcessEnemyCombat(RequireFile(byName, "NpcParam"), rng, report);
 
             // 先在同一目录写出并读回，验证通过后再替换目标文件。
             WriteAtomically(outputPath, path =>
@@ -660,8 +590,8 @@ namespace ErringulatorCN.Core
                 Report("正在自检输出文件……", 95, 100);
                 BND4 verify = SFUtil.DecryptERRegulation(path);
                 Log($"自检：重新读取成功，参数文件 {verify.Files.Count} 个");
-                if (verify.Files.Count != regulation.Files.Count)
-                    throw new InvalidDataException("自检发现参数文件数量不一致。");
+                if (verify.Version != regulation.Version || verify.Files.Count != regulation.Files.Count)
+                    throw new InvalidDataException("自检发现校准编号或参数文件数量不一致。");
 
                 for (int i = 0; i < verify.Files.Count; i++)
                 {
@@ -672,14 +602,14 @@ namespace ErringulatorCN.Core
                         throw new InvalidDataException($"自检发现 {Path.GetFileName(expected.Name)} 与打包前的数据不一致。");
                 }
 
-                if (_settings.RandomizeGoods)
+                if (checkGoods)
                 {
                     SafetyCheckReport safety = SafetyAuditor.CheckGoods(originalGoods, SafetyAuditor.FindGoods(verify), _paramdefs);
                     report.Safety = safety;
                     if (safety.Errors.Count > 0)
                     {
                         Log("关键道具自检未能完成：" + string.Join("；", safety.Errors));
-                        report.Warnings.AddRange(safety.Errors);
+                        throw new InvalidDataException("关键道具自检失败：" + string.Join("；", safety.Errors));
                     }
                     else if (safety.Passed)
                     {
@@ -690,7 +620,7 @@ namespace ErringulatorCN.Core
                         Log($"关键道具自检：{safety.ChangedCount}/{safety.TotalChecked} 项被改动（异常！）");
                         foreach (SafetyCheckItem it in safety.Items.Where(i => i.Changed))
                             Log($"  !! {it.Name}(ID {it.ID}) 被改动 {it.ChangedFields} 个字段：{string.Join("；", it.Details)}");
-                        report.Warnings.Add($"关键道具自检发现问题：{safety.ChangedCount} 项受保护物品被改动。");
+                        throw new InvalidDataException($"关键道具自检失败：{safety.ChangedCount} 项受保护物品被改动。");
                     }
                 }
             }, overwrite: true);
@@ -719,11 +649,17 @@ namespace ErringulatorCN.Core
             }
         }
 
-        /// <summary>
-        /// 备份文件路径。统一使用 <c>regulation.bin.bak</c>，
-        /// 与输入路径无关——就地覆盖、输出到别处两种工作流都指向同一个"原始文件"备份。
-        /// 同时兼容 Erringulator 旧版命名（regulation-erringulator-backup.bin）。
-        /// </summary>
+        public static void RestoreRegulationBackup(string target)
+        {
+            target = Path.GetFullPath(target);
+            string backup = BackupPathFor(target);
+            string version = SFUtil.DecryptERRegulation(backup).Version;
+            if (File.Exists(target) && SFUtil.DecryptERRegulation(target).Version != version)
+                throw new InvalidDataException("备份与当前文件的 regulation 校准版本不同。");
+            WriteAtomically(target, path => File.Copy(backup, path), overwrite: true);
+        }
+
+        /// <summary>首选 regulation.bin.bak，同时兼容旧版的备份文件名。</summary>
         public static string BackupPathFor(string path)
         {
             string dir = Path.GetDirectoryName(path);
@@ -734,26 +670,69 @@ namespace ErringulatorCN.Core
             return File.Exists(legacy) ? legacy : primary;
         }
 
-        /// <summary>
-        /// 对单个参数表执行效果错位（同一张表可被多次处理，如武器效果 + 武器动作模组）。
-        /// </summary>
-        private void ProcessTarget(BinderFile file, TargetSpec spec, Random rng, RandomizeReport report)
+        private static BinderFile RequireFile(Dictionary<string, BinderFile> files, string name) =>
+            files.TryGetValue(name, out BinderFile file) ? file :
+                throw new InvalidDataException($"regulation.bin 缺少已启用功能所需的参数表：{name}");
+
+        private PARAM ReadRequiredParam(BinderFile file)
         {
             PARAM param = PARAM.Read(file.Bytes);
             if (!param.ApplyParamdefCarefully(_paramdefs))
-            {
-                report.Warnings.Add($"参数表 {spec.ParamName} 找不到行长为 {param.DetectedSize} 的定义，已跳过。");
-                Log($"跳过 {spec.ParamName}（无匹配 paramdef）");
-                return;
-            }
+                throw new InvalidDataException($"参数表 {Path.GetFileName(file.Name)} 无匹配定义" +
+                    $"（{param.ParamType}，数据版本 {param.ParamdefDataVersion}，行长 {param.DetectedSize}）。");
+            return param;
+        }
 
+        private void ProcessTarget(BinderFile file, TargetSpec spec, Random rng, RandomizeReport report)
+        {
+            PARAM param = ReadRequiredParam(file);
             if (spec.ParamName == "TalkParam")
                 CheckTalkRhythmHealth(param, report);
 
             ParamReport result = ProcessParam(param, spec, rng);
-            if (result == null) return;
-            file.Bytes = param.Write();
+            if (result.AffectedRows > 0) file.Bytes = param.Write();
             report.Params.Add(result);
+        }
+
+        private void ProcessWeaponAshLinks(BinderFile weaponFile, BinderFile artsFile, Random rng, RandomizeReport report)
+        {
+            PARAM weapons = ReadRequiredParam(weaponFile);
+            PARAM arts = ReadRequiredParam(artsFile);
+            var skillIds = arts.Rows.Where(r => r.ID > 0).Select(r => r.ID).ToHashSet();
+            var index = BuildFieldIndex(weapons);
+            int type = index["wepType"];
+            int skill = index["swordArtsParamId"];
+            int changed = 0;
+
+            foreach (var pool in weapons.Rows.Where(r => r.ID > 0 && Convert.ToInt32(r.Cells[type].Value) > 0 &&
+                skillIds.Contains(Convert.ToInt32(r.Cells[skill].Value))).GroupBy(r => r.Cells[type].Value))
+            {
+                // 同类武器中相同的原战技共用映射，避免强化、质变版本得到不同战技。
+                var slots = pool.GroupBy(r => Convert.ToInt32(r.Cells[skill].Value)).ToArray();
+                if (slots.Length < 2) continue;
+                int[] permutation = Permute.BuildPermutation(slots.Length, _settings.Mode, _settings.ShiftAmount, rng);
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    if (permutation[i] == i) continue;
+                    foreach (PARAM.Row row in slots[i])
+                    {
+                        row.Cells[skill].Value = slots[permutation[i]].Key;
+                        changed++;
+                    }
+                }
+            }
+
+            if (changed > 0) weaponFile.Bytes = weapons.Write();
+            Log($"武器自带战灰：{changed} 行实际变化。");
+            report.Params.Add(new ParamReport
+            {
+                ParamName = "EquipParamWeapon",
+                ParamType = weapons.ParamType,
+                Description = "武器自带战灰",
+                TotalRows = weapons.Rows.Count,
+                AffectedRows = changed,
+                AffectedFields = 1,
+            });
         }
 
         private static Dictionary<string, int> BuildFieldIndex(PARAM param)
@@ -779,91 +758,61 @@ namespace ErringulatorCN.Core
 
             // 排除 ID<=0 的空槽位：给未使用的行写入数据没有意义
             PARAM.Row[] rows = param.Rows.Where(r => r.ID > 0 && spec.RowFilter(r)).ToArray();
-            if (Environment.GetEnvironmentVariable("ERRINGULATOR_DIAG") == "1")
-            {
-                if (spec.ParamName == "EquipParamGoods")
-                {
-                    var ids = rows.Select(r => r.ID).ToHashSet();
-                    Log($"[诊断] 道具参与 {ids.Count} 个；关键物品是否参战：" +
-                        $"圣杯瓶1000={ids.Contains(1000)} 青瓶1050={ids.Contains(1050)} 灵马笛130={ids.Contains(130)} " +
-                        $"望远镜2040={ids.Contains(2040)} 提灯2070={ids.Contains(2070)} 露滴10100={ids.Contains(10100)} " +
-                        $"素材8600={ids.Contains(8600)} 笔记8700={ids.Contains(8700)} 地图11000={ids.Contains(11000)}");
-                }
-            }
+            string[] fields = spec.Fields;
+            var missing = fields.Where(f => !fieldIndex.ContainsKey(f)).ToArray();
+            if (missing.Length > 0)
+                throw new InvalidDataException($"{spec.ParamName} / {spec.Description} 缺少字段：" +
+                    string.Join(", ", missing));
+
             if (rows.Length < 2)
             {
-                Log($"跳过 {spec.Description}（有效行数不足）");
-                return null;
+                Log($"{spec.Description}（{spec.ParamName}）：只有 {rows.Length} 行符合条件，未执行置换。");
+                return pr;
             }
 
-            int[] perm = Permute.BuildPermutation(rows.Length, _settings.Mode, _settings.ShiftAmount, rng);
+            var changedRows = new HashSet<int>();
             var values = new object[rows.Length];
-            int touchedFields = 0;
-
-            // 1) 效果组：组内字段同步搬家，保持引用关系完整
-            foreach (string[] group in spec.EffectGroups)
+            foreach (var pool in rows.GroupBy(spec.PoolKey))
             {
-                string[] usable = group.Where(fieldIndex.ContainsKey).ToArray();
-                foreach (string missing in group.Where(f => !fieldIndex.ContainsKey(f)))
-                    if (!pr.SkippedFields.Contains(missing)) pr.SkippedFields.Add(missing);
-
-                if (usable.Length == 0) continue;
-
-                foreach (string field in usable)
-                    PermuteField(rows, fieldIndex[field], perm, values);
-
-                touchedFields += usable.Length;
-                pr.AppliedFields.Add($"组({usable.Length}字段)");
+                PARAM.Row[] eligible = pool.ToArray();
+                if (eligible.Length < 2) continue;
+                int[] perm = Permute.BuildPermutation(eligible.Length, _settings.Mode, _settings.ShiftAmount, rng);
+                foreach (string field in fields)
+                    PermuteField(eligible, fieldIndex[field], perm, values, changedRows);
             }
+            pr.AppliedFields.AddRange(fields);
 
-            // 2) 独立字段：各自置换
-            string[] looseUsable = spec.LooseFields.Where(fieldIndex.ContainsKey).ToArray();
-            foreach (string missing in spec.LooseFields.Where(f => !fieldIndex.ContainsKey(f)))
-                if (!pr.SkippedFields.Contains(missing)) pr.SkippedFields.Add(missing);
-
-            foreach (string field in looseUsable)
-                PermuteField(rows, fieldIndex[field], perm, values);
-            touchedFields += looseUsable.Length;
-            pr.AppliedFields.AddRange(looseUsable);
-
-            pr.AffectedRows = rows.Length;
-            pr.AffectedFields = touchedFields;
-
-            Log($"已随机化 {spec.Description}（{spec.ParamName}）：{rows.Length} 行 × {touchedFields} 字段" +
-                (pr.SkippedFields.Count > 0 ? $"，{pr.SkippedFields.Count} 个字段在本版 paramdef 中不存在已跳过" : ""));
-
+            pr.AffectedRows = changedRows.Count;
+            pr.AffectedFields = pr.AppliedFields.Count;
+            Log($"{spec.Description}（{spec.ParamName}）：{rows.Length} 行参与，{pr.AffectedRows} 行实际变化。");
             return pr;
         }
 
-        private static void PermuteField(IReadOnlyList<PARAM.Row> rows, int field, int[] permutation, object[] values)
+        private static void PermuteField(IReadOnlyList<PARAM.Row> rows, int field, int[] permutation,
+            object[] values, HashSet<int> changedRows = null)
         {
             for (int i = 0; i < rows.Count; i++) values[i] = rows[i].Cells[field].Value;
-            for (int i = 0; i < rows.Count; i++) rows[i].Cells[field].Value = values[permutation[i]];
+            for (int i = 0; i < rows.Count; i++)
+            {
+                object source = values[permutation[i]];
+                if (Equals(values[i], source) || (values[i] is byte[] currentBytes &&
+                    source is byte[] sourceBytes && currentBytes.AsSpan().SequenceEqual(sourceBytes))) continue;
+                rows[i].Cells[field].Value = source;
+                changedRows?.Add(rows[i].ID);
+            }
         }
 
         private void ProcessTalkVoice(Dictionary<string, BinderFile> byName, string seed, RandomizeReport report)
         {
-            if (!byName.TryGetValue("TalkParam", out BinderFile file))
-            {
-                report.Warnings.Add("NPC 对话随机：缺少 TalkParam 参数表，已跳过。");
-                return;
-            }
-
-            PARAM talk = PARAM.Read(file.Bytes);
-            if (!talk.ApplyParamdefCarefully(_paramdefs))
-            {
-                report.Warnings.Add("NPC 对话随机：TalkParam 无匹配 paramdef，已跳过。");
-                return;
-            }
-
+            BinderFile file = RequireFile(byName, "TalkParam");
+            PARAM talk = ReadRequiredParam(file);
             var index = BuildFieldIndex(talk);
             string[] requiredFields = { "lipSyncStart", "returnPos", "isForceDisp" };
             var missing = TalkVoiceFields.Concat(TalkDefaultFields).Concat(requiredFields)
                 .Where(field => !index.ContainsKey(field)).ToArray();
             if (missing.Length > 0)
             {
-                report.Warnings.Add($"NPC 对话随机：TalkParam 缺少 {string.Join("、", missing)}，已跳过。");
-                return;
+                throw new InvalidDataException($"NPC 对话随机：TalkParam 缺少 {string.Join("、", missing)}。");
             }
 
             CheckTalkRhythmHealth(talk, report);
@@ -895,7 +844,8 @@ namespace ErringulatorCN.Core
                 rows.Add(row);
             }
 
-            int affectedRows = 0;
+            var changedRows = new HashSet<int>();
+            int pooledRows = 0;
             int affectedFields = 0;
             foreach (var (key, rows) in pools.OrderBy(pair => pair.Key))
             {
@@ -906,45 +856,40 @@ namespace ErringulatorCN.Core
                 var values = new object[rows.Count];
                 int fields = key.HasFemaleVoice ? 4 : 2;
                 for (int i = 0; i < fields; i++)
-                    PermuteField(rows, voices[i], permutation, values);
-                affectedRows += rows.Count;
+                    PermuteField(rows, voices[i], permutation, values, changedRows);
+                pooledRows += rows.Count;
                 affectedFields = Math.Max(affectedFields, fields);
             }
 
-            if (affectedRows == 0)
-            {
-                report.Warnings.Add("NPC 对话随机：没有找到足够的相容对白，已跳过。");
-                return;
-            }
-
-            file.Bytes = talk.Write();
+            if (pooledRows == 0) report.Warnings.Add("NPC 对话随机：相容对白不足。");
+            if (changedRows.Count > 0) file.Bytes = talk.Write();
             report.Params.Add(new ParamReport
             {
                 ParamName = "TalkParam",
                 ParamType = talk.ParamType,
                 Description = "NPC 对话（台词与语音）",
                 TotalRows = talk.Rows.Count,
-                AffectedRows = affectedRows,
+                AffectedRows = changedRows.Count,
                 AffectedFields = affectedFields,
             });
-            Log($"已随机化 NPC 对话：{affectedRows} 行参与台词与语音错位。");
+            Log($"NPC 对话：{pooledRows} 行参与，{changedRows.Count} 行实际变化。");
         }
 
         /// <summary>
         /// 温和模式的召唤物数值调整（完整模式由引擎内部处理）：
-        /// 血量/伤害倍率加法落在 SpEffect 290000-290010；FP 倍率落在 Buddy 引用的 NPC 上。
+        /// 血量和伤害调整加强化效果，FP 调整引用的友方 NPC。
         /// </summary>
         private void ApplyMildModeSummonTuning(SummonSettings ss,
             Dictionary<string, BinderFile> byName, BinderFile buddyFile, RandomizeReport report)
         {
-            // 血量 / 伤害：SpEffect 290000-290010（骨灰强化曲线）加法
+            // 读取骨灰当前引用的强化效果系列。
             if ((Math.Abs(ss.HpMultiplier - 1.0) > 0.0001 || Math.Abs(ss.DamageMultiplier - 1.0) > 0.0001) &&
                 byName.TryGetValue("SpEffectParam", out BinderFile spFile))
             {
                 PARAM sp = PARAM.Read(spFile.Bytes);
                 if (sp.ApplyParamdefCarefully(_paramdefs))
                 {
-                    int n = SummonTuner.ApplyRateDeltas(sp, ss.HpMultiplier, ss.DamageMultiplier, Log);
+                    int n = SummonTuner.ApplyRateDeltas(ReadRequiredParam(buddyFile), sp, ss.HpMultiplier, ss.DamageMultiplier, Log);
                     if (n > 0)
                     {
                         spFile.Bytes = sp.Write();
@@ -991,90 +936,51 @@ namespace ErringulatorCN.Core
             }
         }
 
-        /// <summary>
-        /// 护符效果错位（真正生效的那一步）。
-        ///
-        /// 实测确认：护符的能力加成（如玛丽卡的烙印 +3 心智/智力/信仰/感应、
-        /// 烈风的护符 +5 力气）并不写在 EquipParamAccessory 的 refId 等字段里，
-        /// 而是由游戏按 ID 约定查找 SpEffect：
-        ///     SpEffectID = 310000 + (护符ID − 1000) × 10
-        /// （1.16 实测：157 个护符中 116 个存在这样的约定效果行，一一对应。）
-        ///
-        /// 因此这里把这些约定效果行的整行内容互相错位——某个护符会真正
-        /// 获得另一个护符的能力加成，游戏内效果随之改变。
-        /// </summary>
         private ParamReport ProcessAccessoryEffects(Dictionary<string, BinderFile> byName,
             Random rng, RandomizeReport report)
         {
-            if (!byName.TryGetValue("EquipParamAccessory", out BinderFile accFile) ||
-                !byName.TryGetValue("SpEffectParam", out BinderFile spFile))
+            PARAM accessories = ReadRequiredParam(RequireFile(byName, "EquipParamAccessory"));
+            BinderFile spFile = RequireFile(byName, "SpEffectParam");
+            PARAM effects = ReadRequiredParam(spFile);
+            var byId = effects.Rows.ToDictionary(row => row.ID);
+            var rows = new List<PARAM.Row>();
+
+            // 同时保留显式引用和按护符 ID 定位效果的路径。多效果护符保留原组合。
+            foreach (PARAM.Row accessory in accessories.Rows.OrderBy(r => r.ID))
             {
-                report.Warnings.Add("护符效果错位：缺少 EquipParamAccessory 或 SpEffectParam 参数表，已跳过。");
-                return null;
+                long canonicalId = 310000L + (accessory.ID - 1000L) * 10;
+                if (accessory.ID < 1000 || canonicalId > int.MaxValue ||
+                    GoodsInt(accessory, "refCategory") != 2 || GoodsInt(accessory, "refId") != canonicalId ||
+                    GoodsInt(accessory, "residentSpEffectId1") > 0 || GoodsInt(accessory, "residentSpEffectId2") > 0 ||
+                    GoodsInt(accessory, "residentSpEffectId3") > 0 || GoodsInt(accessory, "residentSpEffectId4") > 0)
+                    continue;
+
+                if (byId.TryGetValue((int)canonicalId, out PARAM.Row effect))
+                    rows.Add(effect);
             }
 
-            PARAM acc = PARAM.Read(accFile.Bytes);
-            PARAM sp = PARAM.Read(spFile.Bytes);
-            if (!acc.ApplyParamdefCarefully(_paramdefs) || !sp.ApplyParamdefCarefully(_paramdefs))
-            {
-                report.Warnings.Add("护符效果错位：EquipParamAccessory / SpEffectParam 无匹配 paramdef，已跳过。");
-                return null;
-            }
-
-            var spById = new Dictionary<int, PARAM.Row>();
-            foreach (PARAM.Row r in sp.Rows)
-                if (r.ID > 0 && !spById.ContainsKey(r.ID)) spById[r.ID] = r;
-
-            // 收集 (护符ID, 约定效果行) 配对，按护符 ID 排序保证确定性
-            var pairs = new List<(int AccId, PARAM.Row Row)>();
-            foreach (PARAM.Row a in acc.Rows)
-            {
-                if (a.ID < 1000) continue;
-                long spId = 310000L + (a.ID - 1000L) * 10L;
-                if (spId > int.MaxValue) continue;
-                if (spById.TryGetValue((int)spId, out PARAM.Row er))
-                    pairs.Add((a.ID, er));
-            }
-            pairs.Sort((x, y) => x.AccId.CompareTo(y.AccId));
-
-            if (pairs.Count < 2)
-            {
-                report.Warnings.Add($"护符效果错位：按 ID 约定只找到 {pairs.Count} 个效果行，已跳过。");
-                Log("跳过 护符效果错位（约定效果行不足）");
-                return null;
-            }
-
-            int[] perm = Permute.BuildPermutation(pairs.Count, _settings.Mode, _settings.ShiftAmount, rng);
-
-            // 整行内容错位（ID 不动，行的全部单元格互相交换）
-            var backup = new object[pairs.Count][];
-            for (int i = 0; i < pairs.Count; i++)
-            {
-                PARAM.Row row = pairs[i].Row;
-                var cells = new object[row.Cells.Count];
-                for (int j = 0; j < cells.Length; j++) cells[j] = row.Cells[j].Value;
-                backup[i] = cells;
-            }
-            for (int i = 0; i < pairs.Count; i++)
-            {
-                object[] src = backup[perm[i]];
-                var cells = pairs[i].Row.Cells;
-                for (int j = 0; j < cells.Count && j < src.Length; j++) cells[j].Value = src[j];
-            }
-
-            spFile.Bytes = sp.Write();
-            Log($"已随机化 护符效果（SpEffect 约定行错位）：{pairs.Count} 个护符的效果行内容互相错位" +
-                $"（例：护符 {pairs[0].AccId} 现在生效 SpEffect {pairs[0].Row.ID} 位置上的其他护符效果）。");
-
-            return new ParamReport
+            var result = new ParamReport
             {
                 ParamName = "SpEffectParam",
-                ParamType = sp.ParamType,
-                Description = "护符效果（按 ID 约定错位效果行）",
-                TotalRows = sp.Rows.Count,
-                AffectedRows = pairs.Count,
-                AffectedFields = sp.AppliedParamdef.Fields.Count,
+                ParamType = effects.ParamType,
+                Description = "单效果护符",
+                TotalRows = effects.Rows.Count,
+                AffectedFields = effects.AppliedParamdef.Fields.Count,
             };
+            if (rows.Count >= 2)
+            {
+                int[] perm = Permute.BuildPermutation(rows.Count, _settings.Mode, _settings.ShiftAmount, rng);
+                var changed = new HashSet<int>();
+                var values = new object[rows.Count];
+                for (int field = 0; field < result.AffectedFields; field++)
+                    PermuteField(rows, field, perm, values, changed);
+                result.AffectedRows = changed.Count;
+                if (changed.Count > 0) spFile.Bytes = effects.Write();
+            }
+
+            Log($"单效果护符：{rows.Count} 个参与，{result.AffectedRows} 个实际变化。");
+            if (rows.Count < 2) report.Warnings.Add("可配对的单效果护符不足 2 个。");
+            return result;
         }
 
         /// <summary>
@@ -1085,32 +991,25 @@ namespace ErringulatorCN.Core
         /// </summary>
         private ParamReport ProcessBuddySummon(BinderFile file, Random rng, RandomizeReport report, SummonSettings ss)
         {
-            PARAM param = PARAM.Read(file.Bytes);
-            if (!param.ApplyParamdefCarefully(_paramdefs))
-            {
-                report.Warnings.Add("BuddyParam 找不到匹配的 paramdef，无法随机化召唤物。");
-                Log("跳过 召唤物随机化（BuddyParam 无匹配 paramdef）");
-                return null;
-            }
+            PARAM param = ReadRequiredParam(file);
+            var fieldIndex = BuildFieldIndex(param);
 
-            PARAMDEF def = param.AppliedParamdef;
-            var fieldIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < def.Fields.Count; i++)
-                fieldIndex[def.Fields[i].InternalName] = i;
-
-            string[] pairFields = { "npcParamId", "npcThinkParamId" };
+            string[] pairFields = ss.RandomizeRidden
+                ? new[] { "npcParamId", "npcThinkParamId", "npcPlayerInitParamId", "generateAnimId",
+                    "npcParamId_ridden", "npcThinkParamId_ridden" }
+                : new[] { "npcParamId", "npcThinkParamId", "npcPlayerInitParamId", "generateAnimId" };
             foreach (string f in pairFields)
             {
                 if (!fieldIndex.ContainsKey(f))
                 {
-                    report.Warnings.Add($"BuddyParam 缺少字段 {f}，无法随机化召唤物。");
-                    return null;
+                    throw new InvalidDataException($"BuddyParam 缺少字段 {f}，无法随机化召唤物。");
                 }
             }
 
             // 只取真正有召唤物配置的行（npcParamId 有效）
             PARAM.Row[] rows = param.Rows
-                .Where(r => r.ID > 0 && GoodsInt(r, "npcParamId") > 0 && GoodsInt(r, "npcParamId") < 900000000)
+                .Where(r => r.ID > 0 && r.ID / 100 != SummonRandomizerEngine.MimicBuddyId / 100 &&
+                    GoodsInt(r, "npcParamId") > 0 && GoodsInt(r, "npcThinkParamId") > 0)
                 .ToArray();
 
             if (rows.Length < 2)
@@ -1133,45 +1032,16 @@ namespace ErringulatorCN.Core
                 groups = new List<PARAM.Row[]> { rows };
             }
 
-            int touched = 0;
+            var changed = new HashSet<int>();
+            var values = new object[rows.Length];
             foreach (PARAM.Row[] group in groups)
             {
                 int[] perm = Permute.BuildPermutation(group.Length, _settings.Mode, _settings.ShiftAmount, rng);
-
-                // npcParamId 与 npcThinkParamId 同步错位（保证配对有效）
-                var backup = new long[group.Length][];
-                for (int i = 0; i < group.Length; i++)
-                {
-                    backup[i] = new long[pairFields.Length];
-                    for (int j = 0; j < pairFields.Length; j++)
-                        backup[i][j] = GoodsInt(group[i], pairFields[j]);
-                }
-                for (int i = 0; i < group.Length; i++)
-                {
-                    long[] src = backup[perm[i]];
-                    for (int j = 0; j < pairFields.Length; j++)
-                    {
-                        int idx = fieldIndex[pairFields[j]];
-                        try { group[i].Cells[idx].Value = Convert.ToInt32(src[j]); } catch { }
-                    }
-                }
-
-                // 骑乘形态的配对（可选）
-                if (ss.RandomizeRidden)
-                {
-                    foreach (string f in new[] { "npcParamId_ridden", "npcThinkParamId_ridden" })
-                    {
-                        if (!fieldIndex.ContainsKey(f)) continue;
-                        int idx = fieldIndex[f];
-                        var vals = new object[group.Length];
-                        for (int i = 0; i < group.Length; i++) vals[i] = group[i].Cells[idx].Value;
-                        for (int i = 0; i < group.Length; i++) group[i].Cells[idx].Value = vals[perm[i]];
-                    }
-                }
-
-                touched += group.Length;
+                foreach (string field in pairFields)
+                    PermuteField(group, fieldIndex[field], perm, values, changed);
             }
 
+            int touched = changed.Count;
             if (touched == 0)
             {
                 Log("跳过 召唤物随机化（没有可错位的分组）");
@@ -1185,7 +1055,7 @@ namespace ErringulatorCN.Core
                 ParamName = "BuddyParam",
                 ParamType = param.ParamType,
                 Description = ss.Pool == SummonPoolScope.SameSegment
-                    ? "召唤物（温和：同段位内错位）"
+                    ? "召唤物（温和：同编号组内错位）"
                     : "召唤物（温和：全池错位）",
                 TotalRows = param.Rows.Count,
                 AffectedRows = touched,
@@ -1193,7 +1063,7 @@ namespace ErringulatorCN.Core
             };
             pr.AppliedFields.AddRange(pairFields);
 
-            Log($"已随机化 召唤物（BuddyParam）：{touched} 个召唤条目，池范围={(ss.Pool == SummonPoolScope.SameSegment ? "同段位" : "全部")}，" +
+            Log($"已随机化 召唤物（BuddyParam）：{touched} 个召唤条目，池范围={(ss.Pool == SummonPoolScope.SameSegment ? "同编号组" : "全部")}，" +
                 $"npcParamId 与 npcThinkParamId 成对错位。");
             return pr;
         }
@@ -1205,13 +1075,7 @@ namespace ErringulatorCN.Core
         /// </summary>
         private ParamReport ProcessGemUnlock(BinderFile file, RandomizeReport report)
         {
-            PARAM param = PARAM.Read(file.Bytes);
-            if (!param.ApplyParamdefCarefully(_paramdefs))
-            {
-                report.Warnings.Add("EquipParamGem 找不到匹配的 paramdef，无法解除战灰武器限制。");
-                Log("跳过 解除战灰武器限制（EquipParamGem 无匹配 paramdef）");
-                return null;
-            }
+            PARAM param = ReadRequiredParam(file);
 
             PARAMDEF def = param.AppliedParamdef;
             int[] mountFields = def.Fields
@@ -1222,8 +1086,7 @@ namespace ErringulatorCN.Core
 
             if (mountFields.Length == 0)
             {
-                report.Warnings.Add("EquipParamGem 里没有 canMountWep_* 字段，无法解除战灰武器限制。");
-                return null;
+                throw new InvalidDataException("EquipParamGem 缺少 canMountWep_* 字段。");
             }
 
             int rowsTouched = 0;
@@ -1268,416 +1131,158 @@ namespace ErringulatorCN.Core
 
         // ==================== paramdef 载入 ====================
 
-        /// <summary>
-        /// 攻击元素错位（装备效果的子项）——AtkParam_Pc / AtkParam_Npc。
-        ///
-        /// 机制（数据侧 1.16 实测）：
-        ///   · AtkParam 每行是一次攻击判定，带 4 个非物理元素伤害槽——
-        ///     atkMag（魔力）/ atkFire（火焰）/ atkThun（雷电）/ atkDark（暗）
-        ///     ——以及对应的百分比修正 atkXxxCorrection。
-        ///   · 游戏按「哪槽有值就按哪类伤害结算」；攻击的动画、判定、特效、音效
-        ///     由武器/法术与行为自身决定，不随伤害槽变化。因此把四个槽连同修正
-        ///     在行内整体旋转，就能实现「刀砍出火、法术劈雷」，而表现全部保持原样。
-        ///   · 纯行内置换：不跨行、不引用其它表，天然零引用风险；行内四槽的
-        ///     数值多重集守恒（总伤害规模不变，只换类型）。
-        ///     只处理「四槽中至少一个非 0」的行（多数行靠武器基础值结算，自动跳过）。
-        ///
-        /// 1.3.1 增强——spAttributeVariationValue（SFX 变体值，u8）：
-        ///   · 它与 spAttribute 组合决定命中特效的元素视觉变体（paramdef 描述：
-        ///     「特殊属性と組み合わせてSFX、SEにバリエーションを持たせる」）。
-        ///   · 单字段无法行内旋转；改为在「同表内带值的行」之间做行间循环移位
-        ///     （ShiftAmount 参与的确定性置换）——每个有变体的判定行换成别的
-        ///     判定行的变体值，命中特效的元素视觉随伤害换位而更明显。
-        ///     它是纯表现参数（不参与任何伤害计算），换值不产生引用风险。
-        /// </summary>
-        private ParamReport ProcessAttackElements(Dictionary<string, BinderFile> byName,
+        private void ProcessAttackElements(Dictionary<string, BinderFile> byName,
             Random rng, RandomizeReport report)
         {
-            string[] dmgFields = { "atkMag", "atkFire", "atkThun", "atkDark" };
-            string[] corrFields = { "atkMagCorrection", "atkFireCorrection", "atkThunCorrection", "atkDarkCorrection" };
-            const string variationField = "spAttributeVariationValue";
+            string[] damage = { "atkMag", "atkFire", "atkThun", "atkDark" };
+            string[] correction = { "atkMagCorrection", "atkFireCorrection", "atkThunCorrection", "atkDarkCorrection" };
 
-            int totalTouched = 0;
-            int totalVarTouched = 0;
-            int totalRows = 0;
-            bool anyWritten = false;
-
-            foreach (string tbl in new[] { "AtkParam_Pc", "AtkParam_Npc" })
+            foreach (string table in new[] { "AtkParam_Pc", "AtkParam_Npc" })
             {
-                if (!byName.TryGetValue(tbl, out BinderFile file))
-                {
-                    report.Warnings.Add($"攻击元素错位：缺少 {tbl}，该表已跳过。");
-                    continue;
-                }
-
-                PARAM atk = PARAM.Read(file.Bytes);
-                if (!atk.ApplyParamdefCarefully(_paramdefs))
-                {
-                    report.Warnings.Add($"攻击元素错位：{tbl} 无匹配 paramdef，已跳过。");
-                    continue;
-                }
-
-                var fieldIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-                for (int i = 0; i < atk.AppliedParamdef.Fields.Count; i++)
-                    fieldIndex[atk.AppliedParamdef.Fields[i].InternalName] = i;
-
-                if (!dmgFields.All(fieldIndex.ContainsKey) || !corrFields.All(fieldIndex.ContainsKey))
-                {
-                    report.Warnings.Add($"攻击元素错位：{tbl} 缺少元素伤害或修正字段，已跳过。");
-                    continue;
-                }
-                bool hasVariation = fieldIndex.ContainsKey(variationField);
-
+                BinderFile file = RequireFile(byName, table);
+                PARAM atk = ReadRequiredParam(file);
+                var indices = BuildFieldIndex(atk);
+                int[] damageIndices = damage.Select(f => indices[f]).ToArray();
+                int[] correctionIndices = correction.Select(f => indices[f]).ToArray();
+                var damageValues = new object[damage.Length];
+                var correctionValues = new object[correction.Length];
                 int touched = 0;
-                foreach (PARAM.Row r in atk.Rows)
+
+                foreach (PARAM.Row row in atk.Rows)
                 {
-                    if (r.ID <= 0) continue;
-
-                    var dmg = new double[4];
-                    var corr = new double[4];
-                    bool anyDmg = false;
-                    for (int i = 0; i < 4; i++)
+                    if (row.ID <= 0) continue;
+                    for (int i = 0; i < damageIndices.Length; i++)
                     {
-                        dmg[i] = GoodsDouble(r, dmgFields[i]);
-                        corr[i] = GoodsDouble(r, corrFields[i]);
-                        if (dmg[i] != 0.0) anyDmg = true;
+                        damageValues[i] = row.Cells[damageIndices[i]].Value;
+                        correctionValues[i] = row.Cells[correctionIndices[i]].Value;
                     }
-                    if (!anyDmg) continue;   // 纯基础值行不动
+                    if (damageValues.All(v => Convert.ToDouble(v) == 0)) continue;
 
-                    // 行内旋转 1~3 位（保证至少一个槽变化）
-                    int shift = 1 + rng.Next(3);
+                    int shift = rng.Next(1, damageIndices.Length);
                     bool changed = false;
-
-                    for (int i = 0; i < 4; i++)
+                    for (int i = 0; i < damageIndices.Length; i++)
                     {
-                        int src = (i + shift) % 4;
-                        if (WriteCellDouble(r.Cells[fieldIndex[dmgFields[i]]], dmg[src])) changed = true;
-                        if (WriteCellDouble(r.Cells[fieldIndex[corrFields[i]]], corr[src])) changed = true;
+                        int source = (i + shift) % damageIndices.Length;
+                        changed |= !Equals(damageValues[i], damageValues[source]) ||
+                            !Equals(correctionValues[i], correctionValues[source]);
+                        row.Cells[damageIndices[i]].Value = damageValues[source];
+                        row.Cells[correctionIndices[i]].Value = correctionValues[source];
                     }
-
                     if (changed) touched++;
                 }
 
-                // ---- 1.3.1：spAttributeVariationValue 行间循环移位 ----
-                int varTouched = 0;
-                if (hasVariation)
+                if (touched > 0) file.Bytes = atk.Write();
+                Log($"攻击判定元素（{table}）：{touched} 行实际变化。");
+                var result = new ParamReport
                 {
-                    int varIdx = fieldIndex[variationField];
-                    var varRows = new List<(PARAM.Row Row, double Value)>();
-                    foreach (PARAM.Row r in atk.Rows)
-                    {
-                        if (r.ID <= 0) continue;
-                        double v = GoodsDouble(r, variationField);
-                        if (v > 0) varRows.Add((r, v));   // 只动带变体值的行（0 = 无变体，保持）
-                    }
-                    if (varRows.Count >= 2)
-                    {
-                        int[] perm = Permute.BuildPermutation(varRows.Count, _settings.Mode, _settings.ShiftAmount, rng);
-                        var backup = varRows.Select(x => x.Value).ToArray();
-                        for (int i = 0; i < varRows.Count; i++)
-                        {
-                            if (WriteCellDouble(varRows[i].Row.Cells[varIdx], backup[perm[i]])) varTouched++;
-                        }
-                    }
-                }
-
-                if (touched > 0 || varTouched > 0)
-                {
-                    file.Bytes = atk.Write();
-                    anyWritten = true;
-                    totalRows += atk.Rows.Count;
-                    totalTouched += touched;
-                    totalVarTouched += varTouched;
-                    Log($"已随机化 攻击元素（{tbl}）：{touched} 行元素槽行内换位" +
-                        (varTouched > 0 ? $"，{varTouched} 行 SFX 变体值换位（视觉表现）" : "") + "。");
-                }
-                else
-                {
-                    Log($"跳过 攻击元素（{tbl}）：没有带元素伤害的行。");
-                }
+                    ParamName = table,
+                    ParamType = atk.ParamType,
+                    Description = "攻击判定元素",
+                    TotalRows = atk.Rows.Count,
+                    AffectedRows = touched,
+                    AffectedFields = damage.Length + correction.Length,
+                };
+                result.AppliedFields.AddRange(damage);
+                result.AppliedFields.AddRange(correction);
+                report.Params.Add(result);
             }
-
-            if (!anyWritten)
-            {
-                Log("跳过 攻击元素错位（没有可处理的行）");
-                return null;
-            }
-
-            var pr = new ParamReport
-            {
-                ParamName = "AtkParam_Pc + AtkParam_Npc",
-                ParamType = "ATK_PARAM_ST",
-                Description = "攻击元素错位（装备效果子项：魔/火/雷/暗行内换位 + SFX 变体换位）",
-                TotalRows = totalRows,
-                AffectedRows = totalTouched,
-                AffectedFields = hasVariationFieldCount(dmgFields, corrFields, true),   // 4 伤害槽 + 4 修正槽 + 1 变体
-            };
-            pr.AppliedFields.AddRange(dmgFields);
-            pr.AppliedFields.AddRange(corrFields);
-            pr.AppliedFields.Add(variationField);
-            return pr;
         }
 
-        /// <summary>小的本地辅助：统一计算报告里的字段数。</summary>
-        private static int hasVariationFieldCount(string[] dmg, string[] corr, bool hasVar) =>
-            dmg.Length + corr.Length + (hasVar ? 1 : 0);
-
-        /// <summary>
-        /// 敌人伤害抗性随机（1.3.1 新增）——NpcParam。
-        ///
-        /// 数据侧实测（1.16）：
-        ///   · NpcParam 的 def_mag/fire/thunder/dark 全表恒 100——本体无差异，
-        ///     不是本功能的对象。
-        ///   · 真实抗性差异在两组字段上：
-        ///     (a) XXGuardResist（poison/disease/blood/curse/sleep/madness/freeze）：
-        ///         常态生效的异常状态抗性（百分比减伤，值域 20/60/70/80 等）；
-        ///     (b) magGuardCutRate / fireGuardCutRate / thunGuardCutRate / darkGuardCutRate：
-        ///         防御姿态时的元素减伤率（40/50/70/80 等）。
-        ///
-        /// 做法：两组字段各自在「同类字段内」做行间错位——敌人 A 的毒抗换成
-        /// 敌人 B 的毒抗，敌人 C 的火抗减伤换成敌人 D 的……每个同类字段的
-        /// 池内多重集守恒（不增不减），结构与引用完全不动。
-        ///
-        /// Boss 分池：npcType==1 或 isSoulGetByBoss==1 视为 Boss 行；
-        /// Boss 池与非 Boss 池各自独立置换（Boss 只跟 Boss 交换抗性），
-        /// 由 EnemyResistScope 控制哪些池参与。
-        /// </summary>
-        private ParamReport ProcessEnemyResist(Dictionary<string, BinderFile> byName,
-            Random rng, RandomizeReport report)
+        private static readonly string[] DamageRates =
         {
-            if (!byName.TryGetValue("NpcParam", out BinderFile npcFile))
-            {
-                report.Warnings.Add("敌人抗性随机：缺少 NpcParam，已跳过。");
-                return null;
-            }
+            "neutralDamageCutRate", "slashDamageCutRate", "blowDamageCutRate", "thrustDamageCutRate",
+            "magicDamageCutRate", "fireDamageCutRate", "thunderDamageCutRate", "darkDamageCutRate",
+        };
 
-            PARAM npc = PARAM.Read(npcFile.Bytes);
-            if (!npc.ApplyParamdefCarefully(_paramdefs))
-            {
-                report.Warnings.Add("敌人抗性随机：NpcParam 无匹配 paramdef，已跳过。");
-                return null;
-            }
-
-            var fieldIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < npc.AppliedParamdef.Fields.Count; i++)
-                fieldIndex[npc.AppliedParamdef.Fields[i].InternalName] = i;
-
-            // 异常状态抗性（常态生效）+ 元素减伤（防御时生效）
-            string[] resistFields =
-            {
-                "poisonGuardResist", "diseaseGuardResist", "bloodGuardResist",
-                "curseGuardResist", "sleepGuardResist", "madnessGuardResist", "freezeGuardResist",
-                "magGuardCutRate", "fireGuardCutRate", "thunGuardCutRate", "darkGuardCutRate",
-            };
-            var usable = resistFields.Where(fieldIndex.ContainsKey).ToArray();
-            if (usable.Length == 0)
-            {
-                report.Warnings.Add("敌人抗性随机：NpcParam 缺少抗性字段，已跳过。");
-                return null;
-            }
-            foreach (string missing in resistFields.Where(f => !fieldIndex.ContainsKey(f)))
-                Log($"敌人抗性随机：字段 {missing} 在本版 paramdef 中不存在，已跳过该字段。");
-
-            var scope = _settings.EnemyResistScope;
-            bool wantBoss = (scope & EnemyResistScope.Boss) != 0;
-            bool wantNonBoss = (scope & EnemyResistScope.NonBoss) != 0;
-            if (!wantBoss && !wantNonBoss)
-            {
-                Log("跳过 敌人抗性随机（范围未选择任何敌人）");
-                return null;
-            }
-
-            int touched = 0;
-            int bossTouched = 0, nonBossTouched = 0;
-
-            foreach (string f in usable)
-            {
-                int idx = fieldIndex[f];
-                var bossPool = new List<(PARAM.Row Row, double Value)>();
-                var normalPool = new List<(PARAM.Row Row, double Value)>();
-
-                foreach (PARAM.Row r in npc.Rows)
-                {
-                    if (r.ID <= 0) continue;
-                    if ((r.Name ?? "").StartsWith(SummonRandomizerEngine.CloneNamePrefix, StringComparison.Ordinal))
-                        continue;   // 召唤物克隆行不参与（它们会被召唤引擎重建）
-                    double v = GoodsDouble(r, f);
-                    if (v <= 0) continue;   // 0 = 无抗性标记，保持原样
-                    if (IsBossRow(r)) bossPool.Add((r, v));
-                    else normalPool.Add((r, v));
-                }
-
-                int before = touched;
-                if (wantBoss && bossPool.Count >= 2)
-                {
-                    int[] perm = Permute.BuildPermutation(bossPool.Count, _settings.Mode, _settings.ShiftAmount, rng);
-                    var backup = bossPool.Select(x => x.Value).ToArray();
-                    for (int i = 0; i < bossPool.Count; i++)
-                        if (WriteCellDouble(bossPool[i].Row.Cells[idx], backup[perm[i]])) touched++;
-                    bossTouched += touched - before;
-                    before = touched;
-                }
-                if (wantNonBoss && normalPool.Count >= 2)
-                {
-                    int[] perm = Permute.BuildPermutation(normalPool.Count, _settings.Mode, _settings.ShiftAmount, rng);
-                    var backup = normalPool.Select(x => x.Value).ToArray();
-                    for (int i = 0; i < normalPool.Count; i++)
-                        if (WriteCellDouble(normalPool[i].Row.Cells[idx], backup[perm[i]])) touched++;
-                    nonBossTouched += touched - before;
-                }
-            }
-
-            if (touched == 0)
-            {
-                Log("跳过 敌人抗性随机（没有带抗性值的行）");
-                return null;
-            }
-
-            npcFile.Bytes = npc.Write();
-
-            string scopeDesc = (wantBoss && wantNonBoss) ? "Boss + 非Boss"
-                : wantBoss ? "仅 Boss" : "仅非 Boss";
-            Log($"已随机化 敌人抗性（NpcParam，{scopeDesc}）：{usable.Length} 类抗性字段行间错位，" +
-                $"Boss 池改动 {bossTouched} 处，非 Boss 池改动 {nonBossTouched} 处。");
-
-            var pr = new ParamReport
-            {
-                ParamName = "NpcParam",
-                ParamType = npc.ParamType,
-                Description = $"敌人伤害抗性随机（{scopeDesc}：异常状态抗性 + 元素减伤同类换主）",
-                TotalRows = npc.Rows.Count,
-                AffectedRows = touched,
-                AffectedFields = usable.Length,
-            };
-            pr.AppliedFields.AddRange(usable);
-            return pr;
-        }
-
-        /// <summary>
-        /// Boss 判定（抗性随机与韧性随机共用）：npcType==1（Boss 敌人类型）
-        /// 或 isSoulGetByBoss==1（Boss 掉魂标记）任一命中即视为 Boss 行。
-        /// </summary>
-        private static bool IsBossRow(PARAM.Row r)
+        private static readonly string[][] StatusResistance =
         {
-            long nt, sb;
-            try { nt = Convert.ToInt64(r["npcType"].Value); } catch { nt = 0; }
-            try { sb = Convert.ToInt64(r["isSoulGetByBoss"].Value); } catch { sb = 0; }
-            return nt == 1 || sb == 1;
-        }
+            new[] { "resist_poison", "resistCorrectId_poison" },
+            new[] { "resist_desease", "resistCorrectId_disease" },
+            new[] { "resist_blood", "resistCorrectId_blood" },
+            new[] { "resist_curse", "resistCorrectId_curse" },
+            new[] { "resist_sleep", "resistCorrectId_sleep" },
+            new[] { "resist_madness", "resistCorrectId_madness" },
+            new[] { "resist_freeze", "resistCorrectId_freeze" },
+        };
 
-        /// <summary>
-        /// 敌人韧性随机（1.6.0 新增）——NpcParam。
-        ///
-        /// 数据侧实测（1.16）：
-        ///   · NpcParam.toughness 是 <b>ToughnessParam 的行索引</b>，不是韧性数值本身：
-        ///     索引 0 → correctionRate 0（无韧性）、20 → 1.5、35 → 3.0；
-        ///     ToughnessParam 共 84 行（ID 0~251），是「档位 → 补正倍率」查表。
-        ///   · 全表只有 3 个档位被敌人使用：0（5511 个）、20（41）、35（1492）。
-        ///
-        /// 做法：在「同一类敌人池」内把 (toughness, toughnessRecoverCorrection)
-        /// 成对错位——每个敌人换成另一个敌人的完整韧性档位。
-        ///   · 索引始终取自本池已有的值，引用零风险；
-        ///   · 池内多重集守恒（档位分布不变，只换持有者）；
-        ///   · Boss 池与非 Boss 池独立置换，BOSS 不会拿到杂兵的档位。
-        ///
-        /// 注意： toughness=0 是合法的「无韧性档位」，因此 0 值行也参与置换
-        /// （与抗性随机不同，那里 0 表示「未设置」）。
-        /// </summary>
-        private ParamReport ProcessEnemyToughness(Dictionary<string, BinderFile> byName,
-            Random rng, RandomizeReport report)
+        private static bool IsBossRow(PARAM.Row row) =>
+            GoodsInt(row, "npcType") == 1 || GoodsInt(row, "isSoulGetByBoss") == 1;
+
+        private void ProcessEnemyCombat(BinderFile file, Random rng, RandomizeReport report)
         {
-            if (!byName.TryGetValue("NpcParam", out BinderFile npcFile))
+            PARAM npc = ReadRequiredParam(file);
+            var enemies = npc.Rows.Where(r => r.ID > 0 &&
+                !(r.Name ?? "").StartsWith(SummonRandomizerEngine.CloneNamePrefix, StringComparison.Ordinal) &&
+                (IsBossRow(r) || GoodsInt(r, "behaviorVariationId") > 10000)).ToArray();
+            var boss = enemies.Where(IsBossRow).ToArray();
+            var normal = enemies.Where(r => !IsBossRow(r)).ToArray();
+            var fieldIndex = BuildFieldIndex(npc);
+            bool changed = false;
+
+            void Apply(string description, bool wantBoss, bool wantNormal,
+                IEnumerable<(string[] Fields, Func<PARAM.Row, bool> Eligible)> groups)
             {
-                report.Warnings.Add("敌人韧性随机：缺少 NpcParam，已跳过。");
-                return null;
-            }
-
-            PARAM npc = PARAM.Read(npcFile.Bytes);
-            if (!npc.ApplyParamdefCarefully(_paramdefs))
-            {
-                report.Warnings.Add("敌人韧性随机：NpcParam 无匹配 paramdef，已跳过。");
-                return null;
-            }
-
-            var fieldIndex = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < npc.AppliedParamdef.Fields.Count; i++)
-                fieldIndex[npc.AppliedParamdef.Fields[i].InternalName] = i;
-
-            if (!fieldIndex.ContainsKey("toughness"))
-            {
-                report.Warnings.Add("敌人韧性随机：NpcParam 缺少 toughness 字段，已跳过。");
-                return null;
-            }
-            bool hasRecover = fieldIndex.ContainsKey("toughnessRecoverCorrection");
-
-            var scope = _settings.EnemyToughnessScope;
-            bool wantBoss = (scope & EnemyToughnessScope.Boss) != 0;
-            bool wantNonBoss = (scope & EnemyToughnessScope.NonBoss) != 0;
-            if (!wantBoss && !wantNonBoss)
-            {
-                Log("跳过 敌人韧性随机（范围未选择任何敌人）");
-                return null;
-            }
-
-            int touched = 0, bossTouched = 0, nonBossTouched = 0;
-
-            // 池 = (行, 韧性档位索引, 回复补正值)；成对搬运，保持档位完整
-            var bossPool = new List<(PARAM.Row Row, double Tough, double Recover)>();
-            var normalPool = new List<(PARAM.Row Row, double Tough, double Recover)>();
-            foreach (PARAM.Row r in npc.Rows)
-            {
-                if (r.ID <= 0) continue;
-                if ((r.Name ?? "").StartsWith(SummonRandomizerEngine.CloneNamePrefix, StringComparison.Ordinal))
-                    continue;   // 召唤物克隆行不参与（由召唤引擎重建）
-                double t = GoodsDouble(r, "toughness");
-                double rc = hasRecover ? GoodsDouble(r, "toughnessRecoverCorrection") : 0.0;
-                bool boss = IsBossRow(r);
-                if (boss) bossPool.Add((r, t, rc)); else normalPool.Add((r, t, rc));
-            }
-
-            void PermutePool(List<(PARAM.Row Row, double Tough, double Recover)> pool, ref int counter)
-            {
-                if (pool.Count < 2) return;
-                int[] perm = Permute.BuildPermutation(pool.Count, _settings.Mode, _settings.ShiftAmount, rng);
-                var backup = pool.Select(x => (x.Tough, x.Recover)).ToArray();
-                for (int i = 0; i < pool.Count; i++)
+                var result = new ParamReport
                 {
-                    var (t, rc) = backup[perm[i]];
-                    if (WriteCellDouble(pool[i].Row.Cells[fieldIndex["toughness"]], t)) counter++;
-                    if (hasRecover && WriteCellDouble(pool[i].Row.Cells[fieldIndex["toughnessRecoverCorrection"]], rc)) counter++;
+                    ParamName = "NpcParam",
+                    ParamType = npc.ParamType,
+                    Description = description,
+                    TotalRows = npc.Rows.Count,
+                };
+                var changedBoss = new HashSet<int>();
+                var changedNormal = new HashSet<int>();
+                void ApplyPool(PARAM.Row[] pool, string[] fields, HashSet<int> changedRows)
+                {
+                    if (pool.Length < 2) return;
+                    int[] perm = Permute.BuildPermutation(pool.Length, _settings.Mode, _settings.ShiftAmount, rng);
+                    var values = new object[pool.Length];
+                    foreach (string field in fields)
+                        PermuteField(pool, fieldIndex[field], perm, values, changedRows);
                 }
+
+                foreach (var (fields, eligible) in groups)
+                {
+                    var missing = fields.Where(f => !fieldIndex.ContainsKey(f)).ToArray();
+                    if (missing.Length > 0)
+                        throw new InvalidDataException($"NpcParam / {description} 缺少字段：{string.Join(", ", missing)}");
+                    if (wantBoss) ApplyPool(boss.Where(eligible).ToArray(), fields, changedBoss);
+                    if (wantNormal) ApplyPool(normal.Where(eligible).ToArray(), fields, changedNormal);
+                    result.AppliedFields.AddRange(fields);
+                }
+
+                result.AffectedRows = changedBoss.Count + changedNormal.Count;
+                result.AffectedFields = result.AppliedFields.Count;
+                changed |= result.AffectedRows > 0;
+                Log($"{description}：Boss {changedBoss.Count} 行，非 Boss {changedNormal.Count} 行实际变化。");
+                report.Params.Add(result);
             }
 
-            int before = touched;
-            if (wantBoss) { PermutePool(bossPool, ref touched); bossTouched = touched - before; }
-            before = touched;
-            if (wantNonBoss) { PermutePool(normalPool, ref touched); nonBossTouched = touched - before; }
-
-            if (touched == 0)
+            if (_settings.RandomizeEnemyResist)
             {
-                Log("跳过 敌人韧性随机（没有可置换了行的行）");
-                return null;
+                var groups = new List<(string[] Fields, Func<PARAM.Row, bool> Eligible)>();
+                foreach (string field in DamageRates)
+                    groups.Add((new[] { field }, r => GoodsDouble(r, field) > 0));
+                foreach (string[] fields in StatusResistance)
+                    groups.Add((fields, r => GoodsInt(r, fields[0]) is > 0 and < 999));
+                Apply("敌人常态伤害减伤与异常抗性",
+                    _settings.EnemyResistScope.HasFlag(EnemyResistScope.Boss),
+                    _settings.EnemyResistScope.HasFlag(EnemyResistScope.NonBoss), groups);
             }
 
-            npcFile.Bytes = npc.Write();
-
-            string scopeDesc = (wantBoss && wantNonBoss) ? "Boss + 非Boss"
-                : wantBoss ? "仅 Boss" : "仅非 Boss";
-            Log($"已随机化 敌人韧性（NpcParam，{scopeDesc}）：韧性档位索引 + 回复补正成对错位，" +
-                $"Boss 池改动 {bossTouched} 处，非 Boss 池改动 {nonBossTouched} 处。");
-
-            var pr = new ParamReport
+            if (_settings.RandomizeEnemyToughness)
             {
-                ParamName = "NpcParam",
-                ParamType = npc.ParamType,
-                Description = $"敌人韧性随机（{scopeDesc}：韧性档位索引换主，对应 ToughnessParam 行）",
-                TotalRows = npc.Rows.Count,
-                AffectedRows = touched,
-                AffectedFields = hasRecover ? 2 : 1,
-            };
-            pr.AppliedFields.Add("toughness");
-            if (hasRecover) pr.AppliedFields.Add("toughnessRecoverCorrection");
-            return pr;
+                var groups = new (string[] Fields, Func<PARAM.Row, bool> Eligible)[]
+                {
+                    (new[] { "toughness", "toughnessRecoverCorrection" }, _ => true),
+                    (new[] { "superArmorDurability", "superArmorRecoverCorrection", "saRecoveryRate" },
+                        r => GoodsDouble(r, "superArmorDurability") > 0),
+                };
+                Apply("敌人韧性与架势耐久",
+                    _settings.EnemyToughnessScope.HasFlag(EnemyToughnessScope.Boss),
+                    _settings.EnemyToughnessScope.HasFlag(EnemyToughnessScope.NonBoss), groups);
+            }
+
+            if (changed) file.Bytes = npc.Write();
         }
 
         /// <summary>安全读 double（单元格可能为 int/uint/float 等类型）。</summary>
@@ -1687,38 +1292,15 @@ namespace ErringulatorCN.Core
             catch { return 0.0; }
         }
 
-        /// <summary>按目标单元格的原生类型写入浮点值；值未变化时返回 false。</summary>
-        private static bool WriteCellDouble(PARAM.Cell cell, double value)
-        {
-            try
-            {
-                object cur = cell.Value;
-                if (cur == null) return false;
-                if (Math.Abs(Convert.ToDouble(cur, CultureInfo.InvariantCulture) - value) < 1e-9) return false;
-
-                switch (cur)
-                {
-                    case float _: cell.Value = (float)value; return true;
-                    case double _: cell.Value = value; return true;
-                    case byte _: cell.Value = unchecked((byte)(long)Math.Round(value)); return true;
-                    case sbyte _: cell.Value = unchecked((sbyte)(long)Math.Round(value)); return true;
-                    case short _: cell.Value = unchecked((short)(long)Math.Round(value)); return true;
-                    case ushort _: cell.Value = unchecked((ushort)(long)Math.Round(value)); return true;
-                    case int _: cell.Value = unchecked((int)(long)Math.Round(value)); return true;
-                    case uint _: cell.Value = unchecked((uint)(long)Math.Round(value)); return true;
-                    case long _: cell.Value = (long)Math.Round(value); return true;
-                    default:
-                        cell.Value = Convert.ChangeType(value, cur.GetType(), CultureInfo.InvariantCulture);
-                        return true;
-                }
-            }
-            catch { return false; }
-        }
-
         public static string ResolveParamdefDir(string explicitDir = null)
         {
             var candidates = new List<string>();
-            if (!string.IsNullOrWhiteSpace(explicitDir)) candidates.Add(explicitDir);
+            if (!string.IsNullOrWhiteSpace(explicitDir))
+            {
+                string path = Path.GetFullPath(explicitDir);
+                if (Directory.Exists(path) && Directory.EnumerateFiles(path, "*.xml").Any()) return path;
+                throw new DirectoryNotFoundException($"指定的 paramdef 目录不存在或没有 XML：{path}");
+            }
 
             string baseDir = AppContext.BaseDirectory;
             candidates.Add(Path.Combine(baseDir, "paramdefs"));

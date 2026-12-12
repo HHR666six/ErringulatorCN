@@ -213,7 +213,7 @@ namespace ErringulatorCN.App
 
             try
             {
-                File.Copy(bak, target, true);
+                EffectRandomizer.RestoreRegulationBackup(target);
                 Log($"已从备份恢复：{target}");
                 StatusText.Text = "已恢复备份";
             }
@@ -748,8 +748,7 @@ namespace ErringulatorCN.App
             Log("被随机化的参数表：");
             foreach (ParamReport pr in report.Params)
             {
-                Log($"  · {pr.Description}（{pr.ParamName}）：{pr.AffectedRows} 行 × {pr.AffectedFields} 个字段" +
-                    (pr.SkippedFields.Count > 0 ? $"，跳过 {pr.SkippedFields.Count} 个不存在的字段" : ""));
+                Log($"  · {pr.Description}（{pr.ParamName}）：{pr.AffectedRows} 行实际变化，字段范围 {pr.AffectedFields} 个。");
             }
 
             if (report.Warnings.Count > 0)

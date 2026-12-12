@@ -1,10 +1,4 @@
-// 敌人抗性随机 + SFX 变体换位的正确性验证：
-//   A = 原始 regulation，B = 生成 regulation
-//   1) NpcParam 抗性字段：每个字段在指定池（Boss/非Boss）内多重集守恒；
-//      池外行（该字段的 0 值行）零改动；非目标字段零改动。
-//   2) AtkParam spAttributeVariationValue：带值行内多重集守恒；0 值行零改动。
-//   3) 攻击元素四槽：沿用 1.3.0 的行内多重集守恒。
-// 退出码：0 = 全部通过；2 = 有问题。
+// 验证常态伤害倍率、异常抗性与配套补正，以及攻击元素置换。
 using System.IO;
 using SoulsFormats;
 
@@ -43,9 +37,10 @@ int problems = 0;
 
 string[] resistFields =
 {
-    "poisonGuardResist", "diseaseGuardResist", "bloodGuardResist",
-    "curseGuardResist", "sleepGuardResist", "madnessGuardResist", "freezeGuardResist",
-    "magGuardCutRate", "fireGuardCutRate", "thunGuardCutRate", "darkGuardCutRate",
+    "neutralDamageCutRate", "slashDamageCutRate", "blowDamageCutRate", "thrustDamageCutRate",
+    "magicDamageCutRate", "fireDamageCutRate", "thunderDamageCutRate", "darkDamageCutRate",
+    "resist_poison", "resist_desease", "resist_blood", "resist_curse",
+    "resist_sleep", "resist_madness", "resist_freeze",
 };
 
 PARAM pa = A["NpcParam"], pb = B["NpcParam"];
@@ -71,7 +66,8 @@ if (!checkBoss)
 }
 
 // ==================== 1) NpcParam 抗性 ====================
-var targets = new HashSet<string>(resistFields, StringComparer.Ordinal);
+int changedRows = byA.Values.Count(r => resistFields.Any(field => !Equals(r[field].Value, byB[r.ID][field].Value)));
+if (changedRows == 0) problems++;
 
 Console.WriteLine($"== NpcParam: A {pa.Rows.Count} 行 / B {pb.Rows.Count} 行");
 if (pa.Rows.Count != pb.Rows.Count) { Console.WriteLine("  BAD row_count"); problems++; }
@@ -113,7 +109,7 @@ foreach (string f in resistFields)
 }
 
 // 非目标字段抽样：nameId / teamType / hitRadius 必须零改动
-foreach (string f in new[] { "nameId", "teamType", "hitRadius", "spEffectID0", "def_mag" })
+foreach (string f in new[] { "nameId", "teamType", "hitRadius", "spEffectID0", "def_mag", "poisonGuardResist", "fireGuardCutRate" })
 {
     int changed = 0;
     foreach (var kv in byA)
@@ -130,7 +126,7 @@ foreach (string tbl in new[] { "AtkParam_Pc", "AtkParam_Npc" })
 {
     PARAM ta = A[tbl], tb = B[tbl];
     var vA = new List<double>(); var vB = new List<double>();
-    int zeroChanged = 0, otherChanged = 0;
+    int zeroChanged = 0, otherChanged = 0, variantChanged = 0;
     var byTA = ta.Rows.Where(r => r.ID > 0).ToDictionary(r => r.ID);
     var byTB = tb.Rows.Where(r => r.ID > 0).ToDictionary(r => r.ID);
 
@@ -140,6 +136,7 @@ foreach (string tbl in new[] { "AtkParam_Pc", "AtkParam_Npc" })
         PARAM.Row ra = kv.Value;
         double va = D(ra, "spAttributeVariationValue"), vb = D(rb, "spAttributeVariationValue");
         if (double.IsNaN(va) || double.IsNaN(vb)) continue;
+        if (va != vb) variantChanged++;
         if (va == 0) { if (vb != 0) zeroChanged++; continue; }
         vA.Add(va); vB.Add(vb);
         // atkType（SFX 属性）不允许变
@@ -147,7 +144,7 @@ foreach (string tbl in new[] { "AtkParam_Pc", "AtkParam_Npc" })
     }
     bool okVar = vA.OrderBy(x => x).SequenceEqual(vB.OrderBy(x => x));
     Console.WriteLine($"\n== {tbl} SFX变体: 带值行 {vA.Count} 守恒={okVar}  零值行被改={zeroChanged}  atkType被改={otherChanged}");
-    if (!okVar || zeroChanged > 0 || otherChanged > 0) problems++;
+    if (!okVar || zeroChanged > 0 || otherChanged > 0 || variantChanged > 0) problems++;
 
     // 攻击元素四槽行内守恒（1.3.0 既有断言）
     string[] dmg = { "atkMag", "atkFire", "atkThun", "atkDark" };
